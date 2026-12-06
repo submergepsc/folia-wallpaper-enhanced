@@ -152,7 +152,7 @@ const captureSingleFrame = (url) => new Promise((resolve) => {
     video.muted = true;
     video.defaultMuted = true;
     video.playsInline = true;
-    video.preload = 'metadata';
+    video.preload = 'auto';
     video.crossOrigin = 'anonymous';
 
     let settled = false;

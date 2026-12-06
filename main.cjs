@@ -5,7 +5,7 @@ const { createLibraryManager } = require('./src/main/library.cjs');
 const { createLocalFiles } = require('./src/main/local-files.cjs');
 const { createFolderWatcher } = require('./src/main/folder-watcher.cjs');
 const { readWeProjectProperties } = require('./src/main/we-properties.cjs');
-const { dedupeLibraryCandidates } = require('./src/main/dedupe.cjs');
+const { dedupeLibraryCandidates, pathKey } = require('./src/main/dedupe.cjs');
 const { scanLibrary, startServer, startSceneServer, startWebServer } = require('./src/main/we-engine-core.cjs');
 
 const normalizeWeKind = (rawKind) => {
@@ -45,6 +45,7 @@ module.exports = function activate(api) {
     let customList = [];
     let lastDedupedLocalByWinner = new Map();
     let lastDroppedLocalIds = [];
+    let dedupeReady = false;
     let localRevision = 0;
     let scanPromise = null;
     let server = null;
@@ -171,6 +172,7 @@ module.exports = function activate(api) {
         const { items, removedCount, duplicateLocalByWinner, droppedLocalIds } = await dedupeLibraryCandidates(candidates, state);
         lastDedupedLocalByWinner = duplicateLocalByWinner || new Map();
         lastDroppedLocalIds = droppedLocalIds || [];
+        dedupeReady = true;
         const weCount = items.filter((item) => item.origin === 'we').length;
         const localCount = items.filter((item) => item.origin === 'local').length;
         return {
@@ -194,8 +196,23 @@ module.exports = function activate(api) {
 
     api.rpc.handle('library.snapshot', async (options = {}) => buildSnapshot({ refresh: options?.refresh === true }));
 
+    const getWeExternalPaths = async () => {
+        const we = await refreshWe(false);
+        const set = new Set();
+        for (const it of we?.items || []) {
+            if (typeof it?.absFile === 'string' && it.absFile) set.add(pathKey(it.absFile));
+        }
+        return set;
+    };
+
+    const syncOrphanState = async () => {
+        const validIds = new Set(customList.map((it) => it.id));
+        return libraryMgr.pruneOrphanLocalIds(validIds);
+    };
+
     api.rpc.handle('local.pick', async (options = {}) => {
-        const result = await localFiles.pick(options || {});
+        const externalPaths = await getWeExternalPaths();
+        const result = await localFiles.pick({ ...(options || {}), externalPaths });
         if (!result.canceled) {
             await refreshCustom();
             if (options?.watch === true && result.folderPath) {
@@ -217,15 +234,20 @@ module.exports = function activate(api) {
     });
 
     api.rpc.handle('local.remove', async (options = {}) => {
+        if (!dedupeReady) await buildSnapshot({ refresh: false });
         const id = typeof options?.id === 'string' ? options.id : '';
         const extra = id ? (lastDedupedLocalByWinner.get(id) || []) : [];
         const targets = id ? [id, ...extra] : [];
         const res = targets.length ? await localFiles.removeBatch(targets) : { removed: 0 };
-        if (res.removed > 0) await refreshCustom();
+        if (res.removed > 0) {
+            await refreshCustom();
+            await syncOrphanState();
+        }
         return { removed: res.removed > 0, count: res.removed };
     });
 
     api.rpc.handle('local.removeBatch', async (options = {}) => {
+        if (!dedupeReady) await buildSnapshot({ refresh: false });
         const ids = Array.isArray(options?.ids) ? options.ids : [];
         const expanded = new Set(ids);
         for (const id of ids) {
@@ -235,23 +257,31 @@ module.exports = function activate(api) {
             }
         }
         const res = await localFiles.removeBatch([...expanded]);
-        if (res.removed > 0) await refreshCustom();
+        if (res.removed > 0) {
+            await refreshCustom();
+            await syncOrphanState();
+        }
         return res;
     });
 
     api.rpc.handle('local.pruneMissing', async () => {
+        await buildSnapshot({ refresh: false });
         const missingRes = await localFiles.pruneMissing();
         let dupRemoved = 0;
         if (lastDroppedLocalIds.length > 0) {
             const dupRes = await localFiles.removeBatch(lastDroppedLocalIds);
             dupRemoved = dupRes.removed || 0;
         }
-        const totalRemoved = (missingRes.removed || 0) + dupRemoved;
-        if (totalRemoved > 0) await refreshCustom();
+        if ((missingRes.removed || 0) + dupRemoved > 0) {
+            await refreshCustom();
+        }
+        const orphanRes = await syncOrphanState();
+        const totalRemoved = (missingRes.removed || 0) + dupRemoved + (orphanRes.removedRefs || 0);
         return {
             removed: totalRemoved,
             removedMissing: missingRes.removed || 0,
             removedDuplicates: dupRemoved,
+            removedOrphans: orphanRes.removedRefs || 0,
             remaining: customList.length,
         };
     });
@@ -269,12 +299,14 @@ module.exports = function activate(api) {
     api.rpc.handle('state.saveCollection', async (options = {}) => libraryMgr.saveCollection(options || {}));
     api.rpc.handle('state.addToCollection', async (options = {}) => libraryMgr.addToCollection(options?.collectionId, options?.wallpaperIds));
     api.rpc.handle('state.removeFromCollection', async (options = {}) => libraryMgr.removeFromCollection(options?.collectionId, options?.wallpaperId));
+    api.rpc.handle('state.removeFromCollectionBatch', async (options = {}) => libraryMgr.removeFromCollectionBatch(options?.collectionId, options?.wallpaperIds));
     api.rpc.handle('state.deleteCollection', async (options = {}) => libraryMgr.deleteCollection(options?.collectionId));
     api.rpc.handle('state.upsertBinding', async (options = {}) => libraryMgr.upsertBinding(options || {}));
     api.rpc.handle('state.toggleBinding', async (options = {}) => libraryMgr.toggleBindingEnabled(options?.id));
     api.rpc.handle('state.deleteBinding', async (options = {}) => libraryMgr.deleteBinding(options?.id));
     api.rpc.handle('state.setPerWallpaper', async (options = {}) => libraryMgr.setPerWallpaper(options?.id, options?.config));
     api.rpc.handle('state.setWallpaperMeta', async (options = {}) => libraryMgr.setWallpaperMeta(options?.id, options?.patch));
+    api.rpc.handle('state.setWallpaperMetaBatch', async (options = {}) => libraryMgr.setWallpaperMetaBatch(options?.ids, options?.patch));
     api.rpc.handle('state.removeWatchedFolder', async (options = {}) => {
         const res = await libraryMgr.removeWatchedFolder(options?.path);
         folderWatcher.syncDirs(res.state.watchedFolders || []);

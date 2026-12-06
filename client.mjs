@@ -419,6 +419,11 @@ export default function activate(folium) {
             if (res?.state) { snapshot.state = res.state; pickAndApply({ keepCurrent: true }); }
             return res;
         },
+        async removeFromCollectionBatch(collectionId, wallpaperIds) {
+            const res = await folium.rpc.call('state.removeFromCollectionBatch', { collectionId, wallpaperIds });
+            if (res?.state) { snapshot.state = res.state; pickAndApply({ keepCurrent: true }); }
+            return res;
+        },
         async deleteCollection(collectionId) {
             const res = await folium.rpc.call('state.deleteCollection', { collectionId });
             if (res?.state) { snapshot.state = res.state; pickAndApply({ keepCurrent: true }); }
@@ -459,6 +464,14 @@ export default function activate(folium) {
         },
         async setWallpaperMeta(id, patch) {
             const res = await folium.rpc.call('state.setWallpaperMeta', { id, patch });
+            if (res?.state) {
+                snapshot.state = res.state;
+                notify();
+            }
+            return res;
+        },
+        async setWallpaperMetaBatch(ids, patch) {
+            const res = await folium.rpc.call('state.setWallpaperMetaBatch', { ids, patch });
             if (res?.state) {
                 snapshot.state = res.state;
                 notify();

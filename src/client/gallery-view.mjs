@@ -1,4 +1,4 @@
-import { filterWallpapers } from '../shared/schema.mjs';
+import { filterWallpapers, evaluateSmartCollection } from '../shared/schema.mjs';
 import { createVideoThumbLoader } from './video-thumb.mjs';
 
 const KIND_LABEL = {
@@ -43,6 +43,7 @@ export const mountGalleryView = (container, controller) => {
     let query = '';
     let sourceFilter = 'all';
     let kindFilter = 'all';
+    let collectionFilter = '';
     let minRating = 0;
     let onlyFavorites = false;
     let onlyBlacklisted = false;
@@ -174,9 +175,10 @@ export const mountGalleryView = (container, controller) => {
                 const parts = [];
                 if (r.removedMissing > 0) parts.push(`${r.removedMissing} 条失效引用`);
                 if (r.removedDuplicates > 0) parts.push(`${r.removedDuplicates} 条重复本地引用`);
-                statusMessage = `已清理 ${parts.length ? parts.join('、') : `${r.removed} 条引用`}`;
+                if (r.removedOrphans > 0) parts.push(`${r.removedOrphans} 条孤儿元数据`);
+                statusMessage = `已清理 ${parts.length ? parts.join('、') : `${r.removed} 条记录`}`;
             } else {
-                statusMessage = '没有失效或重复的本地引用';
+                statusMessage = '没有失效、重复或孤儿记录';
             }
         })));
         header.appendChild(topActions);
@@ -206,6 +208,26 @@ export const mountGalleryView = (container, controller) => {
             return s;
         };
 
+        // Build collection filter options (manual + smart collections)
+        const manualCols = snap.state.collections || [];
+        const smartCols = snap.state.smartCollections || [];
+        const colOptions = [['', '全部合集']];
+        for (const c of manualCols) {
+            colOptions.push([`col:${c.id}`, `📁 ${c.name} (${(c.wallpaperIds || []).length})`]);
+        }
+        for (const sc of smartCols) {
+            const cnt = evaluateSmartCollection(sc, snap.items, {
+                favorites: snap.state.favorites,
+                blacklist: snap.state.blacklist,
+                wallpaperMeta: metaMap,
+            }).length;
+            colOptions.push([`smart:${sc.id}`, `✦ ${sc.name} (${cnt})`]);
+        }
+        if (collectionFilter && !colOptions.some(([v]) => v === collectionFilter)) {
+            collectionFilter = '';
+        }
+
+        filterBar.appendChild(mkSelect(colOptions, collectionFilter, (v) => { collectionFilter = v; selectedIds.clear(); }));
         filterBar.appendChild(mkSelect([['all', '全部来源'], ['we', 'Wallpaper Engine'], ['local', '本地文件'], ['shader', 'GLSL 着色器']], sourceFilter, (v) => { sourceFilter = v; }));
         filterBar.appendChild(mkSelect([['all', '全部类型'], ['image', '图片/动图'], ['video', '视频'], ['we-scene', 'WE 场景'], ['we-web', 'WE 网页'], ['shader', 'GLSL 着色器']], kindFilter, (v) => { kindFilter = v; }));
         filterBar.appendChild(mkSelect([['0', '全部星级'], ['3', '★3 以上'], ['4', '★4 以上'], ['5', '仅 ★5']], String(minRating), (v) => { minRating = Number(v) || 0; }));
@@ -252,7 +274,22 @@ export const mountGalleryView = (container, controller) => {
         };
 
         const getFiltered = () => {
-            const base = filterWallpapers(snap.items, {
+            let pool = snap.items;
+            if (collectionFilter.startsWith('col:')) {
+                const colId = collectionFilter.slice(4);
+                const col = manualCols.find((c) => c.id === colId);
+                const idSet = new Set(col?.wallpaperIds || []);
+                pool = pool.filter((it) => idSet.has(it.id));
+            } else if (collectionFilter.startsWith('smart:')) {
+                const scId = collectionFilter.slice(6);
+                const sc = smartCols.find((s) => s.id === scId);
+                pool = sc ? evaluateSmartCollection(sc, snap.items, {
+                    favorites: snap.state.favorites,
+                    blacklist: onlyBlacklisted ? [] : snap.state.blacklist,
+                    wallpaperMeta: metaMap,
+                }) : [];
+            }
+            const base = filterWallpapers(pool, {
                 query, source: sourceFilter, kind: kindFilter,
                 favorites: onlyFavorites ? snap.state.favorites : null,
                 excludeBlacklist: onlyBlacklisted ? [] : snap.state.blacklist,
@@ -337,6 +374,15 @@ export const mountGalleryView = (container, controller) => {
                     if (ev.key === 'Enter') { ev.preventDefault(); void doJoinOrCreate(); }
                 });
                 batchBar.appendChild(joinBtn);
+                if (collectionFilter.startsWith('col:')) {
+                    const activeColId = collectionFilter.slice(4);
+                    batchBar.appendChild(btn('从当前合集移出', () => runAction(async () => {
+                        const ids = [...selectedIds];
+                        const r = await controller.removeFromCollectionBatch(activeColId, ids);
+                        selectedIds.clear();
+                        statusMessage = `已从当前合集移出 ${r?.removed || ids.length} 项`;
+                    })));
+                }
                 const tagInp = el('input', `${INPUT_STYLE}width:120px;`);
                 tagInp.placeholder = '批量标签';
                 batchBar.appendChild(tagInp);
@@ -344,10 +390,7 @@ export const mountGalleryView = (container, controller) => {
                     const tags = tagInp.value.split(/[,，\s]+/).map((t) => t.trim()).filter(Boolean);
                     if (!tags.length) return;
                     const ids = [...selectedIds];
-                    for (const id of ids) {
-                        const prev = metaMap[id]?.customTags || [];
-                        await controller.setWallpaperMeta(id, { customTags: [...new Set([...prev, ...tags])] });
-                    }
+                    await controller.setWallpaperMetaBatch(ids, { addTags: tags });
                     statusMessage = `已为 ${ids.length} 项添加标签`;
                 })));
                 if (onlyBlacklisted) {
@@ -496,6 +539,15 @@ export const mountGalleryView = (container, controller) => {
                 footer.appendChild(el('span', 'font-size:10px;opacity:0.65;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;', tagHint || (isCurrent ? '当前播放中' : item.origin.toUpperCase())));
 
                 const ops = el('div', 'display:flex;gap:4px;flex-shrink:0;');
+                if (collectionFilter.startsWith('col:')) {
+                    const activeColId = collectionFilter.slice(4);
+                    const rmColB = btn('移出', (ev) => {
+                        ev.stopPropagation();
+                        void runAction(() => controller.removeFromCollectionBatch(activeColId, [item.id]), `已从合集移出「${item.title}」`);
+                    });
+                    rmColB.style.padding = '2px 6px';
+                    ops.appendChild(rmColB);
+                }
                 if (onlyBlacklisted) {
                     const restoreB = btn('恢复', (ev) => {
                         ev.stopPropagation();

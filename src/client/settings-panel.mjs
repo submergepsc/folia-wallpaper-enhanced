@@ -424,7 +424,8 @@ export const mountSettingsPanel = (container, panelCtx, controller) => {
             const pageSize = 48;
             const pages = Math.max(1, Math.ceil(matches.length / pageSize));
             libraryPage = Math.min(libraryPage, pages - 1);
-            const summary = `匹配 ${matches.length} 项，共 ${snap.items.length} 项${snap.counts.missing ? `，${snap.counts.missing} 项失效` : ''}`;
+            const blCount = (snap.state.blacklist || []).length;
+            const summary = `匹配 ${matches.length} 项，共 ${snap.items.length} 项${snap.counts.missing ? `，${snap.counts.missing} 项失效` : ''}${blCount ? `（已隐藏 ${blCount} 项黑名单）` : ''}`;
             results.appendChild(el('div', 'opacity:0.8;', summary));
             if (!matches.length) return;
 

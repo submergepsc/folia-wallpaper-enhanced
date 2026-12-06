@@ -132,3 +132,65 @@ test('local-files remember detects same-name different-content conflicts: defaul
         await fs.promises.rm(tmp, { recursive: true, force: true });
     }
 });
+
+test('local-files recovers from corrupted primary via .bak and skips external WE paths on import', async () => {
+    const tmp = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'fwe-lf-bak-'));
+    try {
+        const filesPath = path.join(tmp, 'local-files.json');
+        const img1 = path.join(tmp, 'one.jpg');
+        const img2 = path.join(tmp, 'two.jpg');
+        const weImg = path.join(tmp, 'in-we.jpg');
+        await fs.promises.writeFile(img1, Buffer.from('img-one'));
+        await fs.promises.writeFile(img2, Buffer.from('img-two'));
+        await fs.promises.writeFile(weImg, Buffer.from('img-we'));
+
+        const lf1 = createLocalFiles(null, { filesPath });
+        await lf1.remember([img1]);
+        // Second write creates .bak of img1 and saves [img1, img2]
+        const weSet = new Set([(await fs.promises.realpath(weImg)).toLowerCase()]);
+        const res = await lf1.remember([img2, weImg], { externalPaths: weSet });
+        assert.equal(res.added, 1);
+        assert.equal(res.duplicates, 1);
+
+        // Corrupt primary JSON -> new instance should recover from .bak without throwing
+        await fs.promises.writeFile(filesPath, '{corrupted json!!!', 'utf8');
+        const lf2 = createLocalFiles(null, { filesPath });
+        const recovered = await lf2.items();
+        assert.equal(recovered.length, 1);
+        assert.equal(recovered[0].title, 'one');
+    } finally {
+        await fs.promises.rm(tmp, { recursive: true, force: true });
+    }
+});
+
+test('libraryManager prunes orphan local-* IDs and performs atomic batch tag & collection removal', async () => {
+    const { createStateStore } = require('../../src/main/storage.cjs');
+    const { createLibraryManager } = require('../../src/main/library.cjs');
+    const tmp = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'fwe-orphans-'));
+    try {
+        const store = createStateStore(null, { filePath: path.join(tmp, 'state.json') });
+        const mgr = createLibraryManager(store);
+
+        await mgr.toggleFavorite('local-dead111111111111111111');
+        await mgr.toggleFavorite('local-live111111111111111111');
+        await mgr.toggleFavorite('w-999');
+        const col = await mgr.saveCollection({ name: 'Mix', wallpaperIds: ['local-dead111111111111111111', 'local-live111111111111111111', 'w-999'] });
+        const revBefore = (await mgr.getState()).revision;
+        const batchRes = await mgr.setWallpaperMetaBatch(['local-dead111111111111111111', 'local-live111111111111111111'], { addTags: ['night', 'blue'] });
+        assert.equal(batchRes.updated, 2);
+        assert.equal(batchRes.state.revision, revBefore + 1); // single atomic write!
+
+        const pruned = await mgr.pruneOrphanLocalIds(new Set(['local-live111111111111111111']));
+        assert.ok(pruned.removedRefs >= 3);
+        assert.deepEqual(pruned.state.favorites, ['local-live111111111111111111', 'w-999']);
+        assert.equal(pruned.state.wallpaperMeta['local-dead111111111111111111'], undefined);
+        assert.deepEqual(pruned.state.wallpaperMeta['local-live111111111111111111'].customTags, ['night', 'blue']);
+        assert.deepEqual(pruned.state.collections[0].wallpaperIds, ['local-live111111111111111111', 'w-999']);
+
+        const rmCol = await mgr.removeFromCollectionBatch(col.id, ['local-live111111111111111111']);
+        assert.equal(rmCol.removed, 1);
+        assert.deepEqual(rmCol.state.collections[0].wallpaperIds, ['w-999']);
+    } finally {
+        await fs.promises.rm(tmp, { recursive: true, force: true });
+    }
+});

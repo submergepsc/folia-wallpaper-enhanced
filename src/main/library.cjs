@@ -121,6 +121,20 @@ const createLibraryManager = (store) => {
         return { state };
     };
 
+    const removeFromCollectionBatch = async (collectionId, wallpaperIds) => {
+        const colId = normalizeString(collectionId, 80);
+        const dropSet = new Set((Array.isArray(wallpaperIds) ? wallpaperIds : [wallpaperIds]).map((v) => normalizeString(v, 128)).filter(Boolean));
+        if (!colId || !dropSet.size) return { removed: 0, state: await getState() };
+        const { state, result } = await store.update((draft) => {
+            const col = draft.collections.find((c) => c.id === colId);
+            if (!col) return { removed: 0 };
+            const before = col.wallpaperIds.length;
+            col.wallpaperIds = col.wallpaperIds.filter((id) => !dropSet.has(id));
+            return { removed: before - col.wallpaperIds.length };
+        });
+        return { ...result, state };
+    };
+
     const deleteCollection = async (collectionId) => {
         const colId = normalizeString(collectionId, 80);
         const { state } = await store.update((draft) => {
@@ -307,6 +321,82 @@ const createLibraryManager = (store) => {
 
     const exportConfig = async () => buildExportPayload(await getState());
 
+    const setWallpaperMetaBatch = async (wallpaperIds, { addTags = [], rating = null } = {}) => {
+        const cleanIds = [...new Set((Array.isArray(wallpaperIds) ? wallpaperIds : []).map((v) => normalizeString(v, 128)).filter(Boolean))];
+        const cleanTags = (Array.isArray(addTags) ? addTags : []).map((t) => normalizeString(t, 40)).filter(Boolean);
+        if (!cleanIds.length) return { updated: 0, state: await getState() };
+        const { state, result } = await store.update((draft) => {
+            draft.wallpaperMeta = draft.wallpaperMeta || {};
+            let updated = 0;
+            for (const wid of cleanIds) {
+                const prev = draft.wallpaperMeta[wid] || { rating: 0, customTags: [] };
+                const nextRating = typeof rating === 'number' ? Math.max(0, Math.min(5, Math.round(rating))) : (prev.rating || 0);
+                const nextTags = cleanTags.length
+                    ? [...new Set([...(prev.customTags || []), ...cleanTags])].slice(0, 12)
+                    : (prev.customTags || []);
+                if (nextRating === 0 && nextTags.length === 0) {
+                    delete draft.wallpaperMeta[wid];
+                } else {
+                    draft.wallpaperMeta[wid] = { rating: nextRating, customTags: nextTags };
+                }
+                updated += 1;
+            }
+            return { updated };
+        });
+        return { ...result, state };
+    };
+
+    const pruneOrphanLocalIds = async (validLocalIds) => {
+        const valid = validLocalIds instanceof Set ? validLocalIds : new Set(Array.isArray(validLocalIds) ? validLocalIds : []);
+        const isDeadLocal = (id) => typeof id === 'string' && id.startsWith('local-') && !valid.has(id);
+        const current = await getState();
+        let hasOrphans = current.favorites.some(isDeadLocal)
+            || current.blacklist.some(isDeadLocal)
+            || current.collections.some((c) => (c.wallpaperIds || []).some(isDeadLocal))
+            || Object.keys(current.wallpaperMeta || {}).some(isDeadLocal)
+            || Object.keys(current.perWallpaper || {}).some(isDeadLocal)
+            || current.bindings.some((b) => b?.target?.type === 'wallpaper' && isDeadLocal(b.target.id))
+            || (current.timelines || []).some((tl) => (tl.cues || []).some((cue) => isDeadLocal(cue?.wallpaperId)));
+        if (!hasOrphans) return { removedRefs: 0, state: current };
+
+        const { state, result } = await store.update((draft) => {
+            let removedRefs = 0;
+            const filterIds = (arr) => {
+                const next = arr.filter((id) => !isDeadLocal(id));
+                removedRefs += arr.length - next.length;
+                return next;
+            };
+            draft.favorites = filterIds(draft.favorites || []);
+            draft.blacklist = filterIds(draft.blacklist || []);
+            for (const col of draft.collections || []) {
+                col.wallpaperIds = filterIds(col.wallpaperIds || []);
+            }
+            for (const key of Object.keys(draft.wallpaperMeta || {})) {
+                if (isDeadLocal(key)) { delete draft.wallpaperMeta[key]; removedRefs += 1; }
+            }
+            for (const key of Object.keys(draft.perWallpaper || {})) {
+                if (isDeadLocal(key)) { delete draft.perWallpaper[key]; removedRefs += 1; }
+            }
+            const beforeBind = (draft.bindings || []).length;
+            draft.bindings = (draft.bindings || []).filter((b) => !(b?.target?.type === 'wallpaper' && isDeadLocal(b.target.id)));
+            removedRefs += beforeBind - draft.bindings.length;
+            draft.timelines = (draft.timelines || []).map((tl) => {
+                const nextCues = [];
+                for (const cue of tl.cues || []) {
+                    if (isDeadLocal(cue?.wallpaperId)) {
+                        removedRefs += 1;
+                        if (cue.presetId || cue.atmosphere) nextCues.push({ ...cue, wallpaperId: null });
+                    } else {
+                        nextCues.push(cue);
+                    }
+                }
+                return { ...tl, cues: nextCues };
+            }).filter((tl) => tl.cues.length > 0);
+            return { removedRefs };
+        });
+        return { ...result, state };
+    };
+
     const importConfig = async (payload, { replace = false } = {}) => {
         const { state } = await store.update((draft) => {
             const merged = mergeImportPayload(draft, payload, { replace });
@@ -324,12 +414,15 @@ const createLibraryManager = (store) => {
         saveCollection,
         addToCollection,
         removeFromCollection,
+        removeFromCollectionBatch,
         deleteCollection,
         upsertBinding,
         toggleBindingEnabled,
         deleteBinding,
         setPerWallpaper,
         setWallpaperMeta,
+        setWallpaperMetaBatch,
+        pruneOrphanLocalIds,
         addWatchedFolder,
         removeWatchedFolder,
         savePreset,

@@ -175,19 +175,28 @@ const createLocalFiles = (api, { filesPath = null } = {}) => {
     let busy = false;
     let writes = Promise.resolve();
 
+    const readJsonArraySafe = async (target) => {
+        try {
+            const text = await fs.promises.readFile(target, 'utf8');
+            const parsed = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
+            return Array.isArray(parsed) ? parsed : null;
+        } catch {
+            return null;
+        }
+    };
+
     const readRows = async () => {
         if (storeFile) {
-            try {
-                const text = await fs.promises.readFile(storeFile, 'utf8');
-                const parsed = JSON.parse(text);
-                return { value: Array.isArray(parsed) ? parsed : [] };
-            } catch (error) {
-                if (error.code !== 'ENOENT') throw error;
-            }
+            const primary = await readJsonArraySafe(storeFile);
+            if (primary) return { value: primary };
+            const backup = await readJsonArraySafe(`${storeFile}.bak`);
+            if (backup) return { value: backup, migrate: true };
         }
         if (api && api.storage && typeof api.storage.get === 'function') {
-            const value = await api.storage.get('batch-files-v1');
-            if (Array.isArray(value)) return { value };
+            try {
+                const value = await api.storage.get('batch-files-v1');
+                if (Array.isArray(value)) return { value };
+            } catch {}
         }
         const legacy = await readLegacyValue(api, 'local-files.json', 'batch-files-v1');
         return { value: legacy || [], migrate: Boolean(legacy) };
@@ -197,8 +206,12 @@ const createLocalFiles = (api, { filesPath = null } = {}) => {
         if (storeFile) {
             await fs.promises.mkdir(path.dirname(storeFile), { recursive: true });
             const tmp = `${storeFile}.${crypto.randomUUID()}.tmp`;
+            const bak = `${storeFile}.bak`;
             try {
                 await fs.promises.writeFile(tmp, JSON.stringify(next, null, 2), 'utf8');
+                if (await readJsonArraySafe(storeFile)) {
+                    await fs.promises.copyFile(storeFile, bak).catch(() => {});
+                }
                 await fs.promises.rename(tmp, storeFile);
             } finally {
                 await fs.promises.unlink(tmp).catch(() => {});
@@ -282,8 +295,9 @@ const createLocalFiles = (api, { filesPath = null } = {}) => {
         }
     };
 
-    const remember = (files, { conflictResolution = 'skip', onNameConflict = null } = {}) => updateRows(async (stored) => {
+    const remember = (files, { conflictResolution = 'skip', onNameConflict = null, externalPaths = null } = {}) => updateRows(async (stored) => {
         const known = new Map(stored.map((row) => [pathKey(row.path), row.id]));
+        const externalSet = externalPaths instanceof Set ? externalPaths : null;
         const knownByName = new Map();
         for (const row of stored) {
             const base = path.basename(row.path).toLowerCase();
@@ -305,6 +319,10 @@ const createLocalFiles = (api, { filesPath = null } = {}) => {
             const key = pathKey(item.absFile);
             if (known.has(key)) {
                 firstId ||= known.get(key);
+                duplicates += 1;
+                continue;
+            }
+            if (externalSet && externalSet.has(key)) {
                 duplicates += 1;
                 continue;
             }
@@ -350,6 +368,7 @@ const createLocalFiles = (api, { filesPath = null } = {}) => {
                         known.delete(pathKey(next[idx].path));
                         next[idx] = { id: existing.id, path: incoming.absFile };
                         known.set(key, existing.id);
+                        knownByName.set(path.basename(incoming.absFile).toLowerCase(), next[idx]);
                         firstId ||= existing.id;
                         replaced += 1;
                     }
@@ -427,7 +446,10 @@ const createLocalFiles = (api, { filesPath = null } = {}) => {
         if (!files.length) return { canceled: true };
         const batch = folder ? await collectFolder(files[0]) : { files, truncated: false };
         return {
-            ...await remember(batch.files, { onNameConflict: promptNameConflict }),
+            ...await remember(batch.files, {
+                onNameConflict: promptNameConflict,
+                externalPaths: options.externalPaths || null,
+            }),
             truncated: batch.truncated,
             folderPath: folder ? files[0] : null,
         };
