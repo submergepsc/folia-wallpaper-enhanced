@@ -344,6 +344,71 @@ export default function activate(folium) {
             }
             return res;
         },
+        async addBlacklistBatch(ids) {
+            const clean = [...new Set((Array.isArray(ids) ? ids : []).filter(Boolean))];
+            if (!clean.length) return { added: 0 };
+            const res = await folium.rpc.call('state.addBlacklistBatch', { ids: clean });
+            if (res?.state) {
+                snapshot.state = res.state;
+                const set = new Set(clean);
+                if (lockedId && set.has(lockedId)) lockedId = null;
+                if (explicitId && set.has(explicitId)) explicitId = null;
+                pickAndApply({ keepCurrent: true });
+            }
+            return res;
+        },
+        async removeBlacklistBatch(ids) {
+            const clean = [...new Set((Array.isArray(ids) ? ids : []).filter(Boolean))];
+            if (!clean.length) return { removed: 0 };
+            const res = await folium.rpc.call('state.removeBlacklistBatch', { ids: clean });
+            if (res?.state) {
+                snapshot.state = res.state;
+                pickAndApply({ keepCurrent: true });
+            }
+            return res;
+        },
+        async removeWallpapersBatch(ids) {
+            const clean = [...new Set((Array.isArray(ids) ? ids : []).filter(Boolean))];
+            if (!clean.length) return { removedLocal: 0, hiddenWe: 0, deletedShaders: 0 };
+            const byId = new Map(snapshot.items.map((it) => [it.id, it]));
+            const localIds = [];
+            const hideIds = [];
+            const customShaderIds = [];
+            for (const id of clean) {
+                const it = byId.get(id);
+                if (!it) continue;
+                if (it.origin === 'local') localIds.push(id);
+                else if (it.origin === 'shader' && it.source === 'custom-shader') customShaderIds.push(id);
+                else hideIds.push(id);
+            }
+            let removedLocal = 0;
+            let hiddenWe = 0;
+            let deletedShaders = 0;
+            // Always pass all selected IDs to local.removeBatch so any hidden duplicate
+            // local entries merged under selected WE items are also removed from local-files.json.
+            const localRes = await folium.rpc.call('local.removeBatch', { ids: clean });
+            removedLocal = Number(localRes?.removed) || 0;
+            if (localIds.length) {
+                const unbl = await folium.rpc.call('state.removeBlacklistBatch', { ids: localIds });
+                if (unbl?.state) snapshot.state = unbl.state;
+            }
+            if (hideIds.length) {
+                const r = await folium.rpc.call('state.addBlacklistBatch', { ids: hideIds });
+                if (r?.state) snapshot.state = r.state;
+                hiddenWe = Number(r?.added) || 0;
+            }
+            for (const sid of customShaderIds) {
+                const r = await folium.rpc.call('state.deleteCustomShader', { id: sid });
+                if (r?.state) snapshot.state = r.state;
+                deletedShaders += 1;
+            }
+            const idSet = new Set(clean);
+            if (lockedId && idSet.has(lockedId)) lockedId = null;
+            if (explicitId && idSet.has(explicitId)) explicitId = null;
+            await refreshLibrary({ changed: true });
+            pickAndApply({ keepCurrent: true });
+            return { removedLocal, hiddenWe, deletedShaders };
+        },
         async saveCollection(payload) {
             const res = await folium.rpc.call('state.saveCollection', payload);
             if (res?.state) { snapshot.state = res.state; notify(); }
@@ -818,7 +883,9 @@ export default function activate(folium) {
         label: { 'zh-CN': '壁纸画廊', en: 'Wallpaper Gallery' },
         order: 520,
         mount(container) {
-            void refreshLibrary().catch(reportLibraryError);
+            if (!snapshot.items.length) {
+                void refreshLibrary().catch(reportLibraryError);
+            }
             return mountGalleryView(container, controller);
         },
     });

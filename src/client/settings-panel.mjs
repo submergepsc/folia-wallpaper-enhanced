@@ -1,4 +1,5 @@
 import { filterWallpapers, songMatchKeys, evaluateSmartCollection } from '../shared/schema.mjs';
+import { createVideoThumbLoader } from './video-thumb.mjs';
 
 const REASON_LABEL = {
     locked: '手动锁定',
@@ -352,18 +353,26 @@ export const mountSettingsPanel = (container, panelCtx, controller) => {
     const renderLibraryTab = () => {
         const wrap = el('div', 'display:flex;flex-direction:column;gap:8px;');
         const importRow = el('div', 'display:flex;gap:6px;flex-wrap:wrap;');
+        const formatImportSummary = (prefix, r) => {
+            const parts = [`新增 ${r.added || 0}`];
+            if (r.replaced > 0) parts.push(`替换 ${r.replaced}`);
+            if (r.skippedConflicts > 0) parts.push(`跳过同名 ${r.skippedConflicts}`);
+            if (r.duplicates > 0) parts.push(`重复 ${r.duplicates}`);
+            if (r.truncated) parts.push('已达扫描上限');
+            return `${prefix}：${parts.join('，')}`;
+        };
         importRow.appendChild(btn('打开宽屏画廊', () => controller.openGallery(), 'primary'));
         importRow.appendChild(btn('批量导入图片或视频', () => runAction(async () => {
             const r = await controller.pickLocal({ folder: false });
-            if (!r?.canceled) setStatus(`已导入 ${r.added} 项，重复 ${r.duplicates} 项，跳过 ${r.skipped} 项`);
+            if (!r?.canceled) setStatus(formatImportSummary('导入完成', r));
         }), 'primary'));
         importRow.appendChild(btn('导入文件夹', () => runAction(async () => {
             const r = await controller.pickLocal({ folder: true });
-            if (!r?.canceled) setStatus(`已导入 ${r.added} 项，重复 ${r.duplicates} 项${r.truncated ? '，已达扫描上限' : ''}`);
+            if (!r?.canceled) setStatus(formatImportSummary('文件夹导入', r));
         })));
         importRow.appendChild(btn('导入并监听文件夹', () => runAction(async () => {
             const r = await controller.pickLocal({ folder: true, watch: true });
-            if (!r?.canceled) setStatus(`已导入并开启热监听：新增 ${r.added}，重复 ${r.duplicates} 项`);
+            if (!r?.canceled) setStatus(formatImportSummary('已导入并开启热监听', r));
         })));
         importRow.appendChild(btn('导入 WE 本地文件', () => runAction(async () => {
             const r = await controller.importWeLocal();
@@ -399,7 +408,12 @@ export const mountSettingsPanel = (container, panelCtx, controller) => {
         filterRow.appendChild(search);
 
         const results = el('div', 'display:flex;flex-direction:column;gap:8px;');
+        let libThumbLoader = null;
         const drawResults = () => {
+            if (libThumbLoader) {
+                libThumbLoader.disconnect();
+                libThumbLoader = null;
+            }
             results.replaceChildren();
             const snap = controller.getRuntimeState();
             const matches = filterWallpapers(snap.items, {
@@ -415,6 +429,7 @@ export const mountSettingsPanel = (container, panelCtx, controller) => {
             if (!matches.length) return;
 
             const grid = el('div', 'display:grid;grid-template-columns:repeat(auto-fill,minmax(124px,1fr));gap:8px;max-height:360px;overflow:auto;padding-right:4px;');
+            libThumbLoader = createVideoThumbLoader(grid);
             const favorites = new Set(snap.state.favorites);
             for (const item of matches.slice(libraryPage * pageSize, (libraryPage + 1) * pageSize)) {
                 const missing = item.status === 'missing';
@@ -438,7 +453,11 @@ export const mountSettingsPanel = (container, panelCtx, controller) => {
                     image.src = item.previewUrl;
                     thumb.appendChild(image);
                 } else {
-                    thumb.appendChild(el('span', 'opacity:0.7;', missing ? '文件已失效' : (KIND_LABEL[item.kind] || item.kind)));
+                    const placeholder = el('span', 'opacity:0.7;', missing ? '文件已失效' : (KIND_LABEL[item.kind] || item.kind));
+                    thumb.appendChild(placeholder);
+                    if (!missing && (item.kind === 'video' || item.kind === 'we-video') && item.fileUrl) {
+                        libThumbLoader.attach(thumb, item.fileUrl, placeholder);
+                    }
                 }
                 apply.appendChild(thumb);
                 apply.appendChild(el('span', 'display:block;width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;', item.title));
@@ -570,8 +589,8 @@ export const mountSettingsPanel = (container, panelCtx, controller) => {
             smOrigin.appendChild(o);
         }
         smOrigin.addEventListener('change', () => { draftSmartOrigin = smOrigin.value; });
-        const smQuery = el('input', 'width:100px;padding:5px 8px;border-radius:6px;border:1px solid color-mix(in srgb,currentColor 20%,transparent);background:color-mix(in srgb,currentColor 6%,transparent);color:inherit;font-size:12px;');
-        smQuery.placeholder = '关键词/标签';
+        const smQuery = el('input', 'width:128px;padding:5px 8px;border-radius:6px;border:1px solid color-mix(in srgb,currentColor 20%,transparent);background:color-mix(in srgb,currentColor 6%,transparent);color:inherit;font-size:12px;');
+        smQuery.placeholder = '关键词/标签（留空不限）';
         smQuery.value = draftSmartQuery;
         smQuery.addEventListener('input', () => { draftSmartQuery = smQuery.value; });
         const smRating = el('select', 'padding:5px 6px;border-radius:6px;border:1px solid color-mix(in srgb,currentColor 20%,transparent);background:color-mix(in srgb,currentColor 6%,transparent);color:inherit;font-size:12px;');
@@ -589,10 +608,20 @@ export const mountSettingsPanel = (container, panelCtx, controller) => {
                 name,
                 rules: { origin: smOrigin.value, query: smQuery.value.trim(), kinds: [], tags: [], onlyFavorites: false, minRating: Number(smRating.value) || 0 },
             });
-            draftSmartName = ''; draftSmartQuery = '';
-            smName.value = ''; smQuery.value = '';
+            draftSmartName = ''; draftSmartQuery = ''; draftSmartOrigin = 'all'; draftSmartRating = '0';
+            smName.value = ''; smQuery.value = ''; smOrigin.value = 'all'; smRating.value = '0';
         }, '智能合集已创建'), 'primary'));
         wrap.appendChild(smRow);
+
+        const ORIGIN_LABEL = { all: '全部来源', we: '仅 WE', local: '仅本地', shader: '仅 Shader' };
+        const formatSmartRules = (rules = {}) => {
+            const parts = [ORIGIN_LABEL[rules.origin] || '全部来源'];
+            if (Number(rules.minRating) > 0) parts.push(`≥${rules.minRating}星`);
+            if (rules.onlyFavorites) parts.push('仅收藏');
+            if (rules.query) parts.push(`关键词: ${rules.query}`);
+            if (Array.isArray(rules.tags) && rules.tags.length) parts.push(`标签: ${rules.tags.join(',')}`);
+            return parts.join(' · ');
+        };
 
         for (const sc of smartList) {
             const matched = evaluateSmartCollection(sc, snap.items, {
@@ -601,7 +630,10 @@ export const mountSettingsPanel = (container, panelCtx, controller) => {
                 wallpaperMeta: snap.state.wallpaperMeta || {},
             });
             const row = el('div', 'display:flex;justify-content:space-between;align-items:center;padding:6px 8px;border-radius:6px;background:rgba(99,102,241,0.12);gap:6px;');
-            row.appendChild(el('span', '', `✦ ${sc.name}（动态命中 ${matched.length} 项）`));
+            const info = el('div', 'display:flex;flex-direction:column;gap:2px;min-width:0;');
+            info.appendChild(el('span', 'font-weight:500;', `✦ ${sc.name}（动态命中 ${matched.length} 项）`));
+            info.appendChild(el('span', 'font-size:11px;opacity:0.72;', formatSmartRules(sc.rules)));
+            row.appendChild(info);
             const ops = el('div', 'display:flex;gap:4px;');
             const isActive = panelCtx.settings.get().activeCollectionId === sc.id;
             ops.appendChild(btn(isActive ? '生效中' : '设为轮换池', () => {

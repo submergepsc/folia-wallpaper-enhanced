@@ -5,6 +5,7 @@ const { createLibraryManager } = require('./src/main/library.cjs');
 const { createLocalFiles } = require('./src/main/local-files.cjs');
 const { createFolderWatcher } = require('./src/main/folder-watcher.cjs');
 const { readWeProjectProperties } = require('./src/main/we-properties.cjs');
+const { dedupeLibraryCandidates } = require('./src/main/dedupe.cjs');
 const { scanLibrary, startServer, startSceneServer, startWebServer } = require('./src/main/we-engine-core.cjs');
 
 const normalizeWeKind = (rawKind) => {
@@ -42,6 +43,8 @@ module.exports = function activate(api) {
 
     let weLibrary = null;
     let customList = [];
+    let lastDedupedLocalByWinner = new Map();
+    let lastDroppedLocalIds = [];
     let localRevision = 0;
     let scanPromise = null;
     let server = null;
@@ -160,16 +163,25 @@ module.exports = function activate(api) {
             refreshCustom(),
             libraryMgr.getState(),
         ]);
-        const weItems = (we?.items || []).map((it) => serializeWeItem(it, currentBase));
-        const localItems = custom.map((it) => serializeLocalItem(it, currentBase));
+        const weRaw = we?.items || [];
+        const candidates = [
+            ...weRaw.map((it) => ({ raw: it, serialized: serializeWeItem(it, currentBase) })),
+            ...custom.map((it) => ({ raw: it, serialized: serializeLocalItem(it, currentBase) })),
+        ];
+        const { items, removedCount, duplicateLocalByWinner, droppedLocalIds } = await dedupeLibraryCandidates(candidates, state);
+        lastDedupedLocalByWinner = duplicateLocalByWinner || new Map();
+        lastDroppedLocalIds = droppedLocalIds || [];
+        const weCount = items.filter((item) => item.origin === 'we').length;
+        const localCount = items.filter((item) => item.origin === 'local').length;
         return {
             base: currentBase,
-            items: [...weItems, ...localItems],
+            items,
             counts: {
-                total: weItems.length + localItems.length,
-                we: weItems.length,
-                local: localItems.length,
-                missing: localItems.filter((item) => item.status === 'missing').length,
+                total: items.length,
+                we: weCount,
+                local: localCount,
+                missing: items.filter((item) => item.status === 'missing').length,
+                deduped: removedCount,
             },
             desktopId: we?.currentId || null,
             state,
@@ -206,15 +218,42 @@ module.exports = function activate(api) {
 
     api.rpc.handle('local.remove', async (options = {}) => {
         const id = typeof options?.id === 'string' ? options.id : '';
-        const removed = id ? await localFiles.remove(id) : false;
-        if (removed) await refreshCustom();
-        return { removed };
+        const extra = id ? (lastDedupedLocalByWinner.get(id) || []) : [];
+        const targets = id ? [id, ...extra] : [];
+        const res = targets.length ? await localFiles.removeBatch(targets) : { removed: 0 };
+        if (res.removed > 0) await refreshCustom();
+        return { removed: res.removed > 0, count: res.removed };
+    });
+
+    api.rpc.handle('local.removeBatch', async (options = {}) => {
+        const ids = Array.isArray(options?.ids) ? options.ids : [];
+        const expanded = new Set(ids);
+        for (const id of ids) {
+            const extra = lastDedupedLocalByWinner.get(id);
+            if (extra) {
+                for (const dupId of extra) expanded.add(dupId);
+            }
+        }
+        const res = await localFiles.removeBatch([...expanded]);
+        if (res.removed > 0) await refreshCustom();
+        return res;
     });
 
     api.rpc.handle('local.pruneMissing', async () => {
-        const res = await localFiles.pruneMissing();
-        if (res.removed > 0) await refreshCustom();
-        return res;
+        const missingRes = await localFiles.pruneMissing();
+        let dupRemoved = 0;
+        if (lastDroppedLocalIds.length > 0) {
+            const dupRes = await localFiles.removeBatch(lastDroppedLocalIds);
+            dupRemoved = dupRes.removed || 0;
+        }
+        const totalRemoved = (missingRes.removed || 0) + dupRemoved;
+        if (totalRemoved > 0) await refreshCustom();
+        return {
+            removed: totalRemoved,
+            removedMissing: missingRes.removed || 0,
+            removedDuplicates: dupRemoved,
+            remaining: customList.length,
+        };
     });
     api.rpc.handle('local.relink', async (options = {}) => {
         const id = typeof options?.id === 'string' ? options.id : '';
@@ -225,6 +264,8 @@ module.exports = function activate(api) {
 
     api.rpc.handle('state.toggleFavorite', async (options = {}) => libraryMgr.toggleFavorite(options?.id));
     api.rpc.handle('state.toggleBlacklist', async (options = {}) => libraryMgr.toggleBlacklist(options?.id));
+    api.rpc.handle('state.addBlacklistBatch', async (options = {}) => libraryMgr.addBlacklistBatch(options?.ids));
+    api.rpc.handle('state.removeBlacklistBatch', async (options = {}) => libraryMgr.removeBlacklistBatch(options?.ids));
     api.rpc.handle('state.saveCollection', async (options = {}) => libraryMgr.saveCollection(options || {}));
     api.rpc.handle('state.addToCollection', async (options = {}) => libraryMgr.addToCollection(options?.collectionId, options?.wallpaperIds));
     api.rpc.handle('state.removeFromCollection', async (options = {}) => libraryMgr.removeFromCollection(options?.collectionId, options?.wallpaperId));

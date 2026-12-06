@@ -6,6 +6,7 @@ const crypto = require('crypto');
 const { execFile } = require('child_process');
 const { MAX_LOCAL_FILES } = require('../shared/schema.cjs');
 const { readLegacyValue } = require('./legacy-data.cjs');
+const { fingerprintFile } = require('./dedupe.cjs');
 
 const LIMIT = MAX_LOCAL_FILES;
 const ANIMATED_IMAGE = /\.(gif|apng)$/i;
@@ -266,14 +267,38 @@ const createLocalFiles = (api, { filesPath = null } = {}) => {
         return task;
     };
 
-    const remember = (files) => updateRows(async (stored) => {
+    const isSameFileContent = async (pathA, sizeA, pathB) => {
+        try {
+            const stB = await fs.promises.stat(pathB);
+            if (!stB.isFile() || stB.size !== sizeA) return false;
+            const stA = await fs.promises.stat(pathA);
+            const [hA, hB] = await Promise.all([
+                fingerprintFile(pathA, stA.size, Math.round(stA.mtimeMs || 0)),
+                fingerprintFile(pathB, stB.size, Math.round(stB.mtimeMs || 0)),
+            ]);
+            return Boolean(hA && hB && hA === hB);
+        } catch {
+            return false;
+        }
+    };
+
+    const remember = (files, { conflictResolution = 'skip', onNameConflict = null } = {}) => updateRows(async (stored) => {
         const known = new Map(stored.map((row) => [pathKey(row.path), row.id]));
+        const knownByName = new Map();
+        for (const row of stored) {
+            const base = path.basename(row.path).toLowerCase();
+            if (!knownByName.has(base)) knownByName.set(base, row);
+        }
         const ids = new Set(known.values());
         let added = 0;
+        let replaced = 0;
+        let skippedConflicts = 0;
         let duplicates = 0;
         let skipped = 0;
         let firstId = null;
         const next = [...stored];
+        const nameConflicts = [];
+
         for (const file of files) {
             const item = await mediaItem(file, 'custom');
             if (!item) { skipped += 1; continue; }
@@ -283,15 +308,74 @@ const createLocalFiles = (api, { filesPath = null } = {}) => {
                 duplicates += 1;
                 continue;
             }
+            const base = path.basename(item.absFile).toLowerCase();
+            const sameNameRow = knownByName.get(base);
+            if (sameNameRow) {
+                const identical = await isSameFileContent(item.absFile, item.sizeBytes, sameNameRow.path);
+                if (identical) {
+                    firstId ||= sameNameRow.id;
+                    duplicates += 1;
+                    continue;
+                }
+                nameConflicts.push({ incoming: item, existing: sameNameRow });
+                continue;
+            }
             if (next.length >= LIMIT) { skipped += 1; continue; }
             const id = ids.has(item.id) ? `local-${crypto.randomBytes(12).toString('hex')}` : item.id;
             ids.add(id);
             known.set(key, id);
+            knownByName.set(base, { path: item.absFile, id });
             firstId ||= id;
             next.push({ path: item.absFile, id });
             added += 1;
         }
-        return { next: added ? next : null, result: { added, duplicates, skipped, total: next.length, firstId } };
+
+        if (nameConflicts.length > 0) {
+            let decision = conflictResolution;
+            if (typeof onNameConflict === 'function') {
+                try {
+                    const asked = await onNameConflict(nameConflicts);
+                    if (asked === 'replace' || asked === 'keep' || asked === 'skip') decision = asked;
+                    else decision = 'skip';
+                } catch {
+                    decision = 'skip';
+                }
+            }
+            if (decision === 'replace') {
+                for (const { incoming, existing } of nameConflicts) {
+                    const key = pathKey(incoming.absFile);
+                    if (known.has(key)) { duplicates += 1; continue; }
+                    const idx = next.findIndex((row) => row.id === existing.id);
+                    if (idx >= 0) {
+                        known.delete(pathKey(next[idx].path));
+                        next[idx] = { id: existing.id, path: incoming.absFile };
+                        known.set(key, existing.id);
+                        firstId ||= existing.id;
+                        replaced += 1;
+                    }
+                }
+            } else if (decision === 'keep') {
+                for (const { incoming } of nameConflicts) {
+                    const key = pathKey(incoming.absFile);
+                    if (known.has(key)) { duplicates += 1; continue; }
+                    if (next.length >= LIMIT) { skipped += 1; continue; }
+                    const id = ids.has(incoming.id) ? `local-${crypto.randomBytes(12).toString('hex')}` : incoming.id;
+                    ids.add(id);
+                    known.set(key, id);
+                    firstId ||= id;
+                    next.push({ path: incoming.absFile, id });
+                    added += 1;
+                }
+            } else {
+                skippedConflicts = nameConflicts.length;
+            }
+        }
+
+        const changed = added > 0 || replaced > 0;
+        return {
+            next: changed ? next : null,
+            result: { added, replaced, skippedConflicts, duplicates, skipped, total: next.length, firstId },
+        };
     });
 
     const chooseFiles = async (spec) => {
@@ -308,6 +392,31 @@ const createLocalFiles = (api, { filesPath = null } = {}) => {
         }
     };
 
+    const promptNameConflict = async (conflicts) => {
+        try {
+            const { dialog, BrowserWindow } = require('electron');
+            const parent = BrowserWindow.getFocusedWindow()
+                || BrowserWindow.getAllWindows().find((win) => !win.isDestroyed() && win.isVisible());
+            const previewNames = conflicts.slice(0, 8).map((c) => `• ${path.basename(c.incoming.absFile)}`);
+            if (conflicts.length > 8) previewNames.push(`…以及其余 ${conflicts.length - 8} 个文件`);
+            const spec = {
+                type: 'question',
+                title: '发现同名壁纸',
+                message: `发现 ${conflicts.length} 个与已有壁纸同名但内容不同的文件，是否替换？`,
+                detail: `${previewNames.join('\n')}\n\n默认「不替换」将跳过这些同名文件；「全部替换」会更新路径并保留原有评分、收藏与绑定。`,
+                buttons: ['不替换（默认）', '全部替换', '同时保留'],
+                defaultId: 0,
+                cancelId: 0,
+            };
+            const res = parent ? await dialog.showMessageBox(parent, spec) : await dialog.showMessageBox(spec);
+            if (res?.response === 1) return 'replace';
+            if (res?.response === 2) return 'keep';
+            return 'skip';
+        } catch {
+            return 'skip';
+        }
+    };
+
     const pick = async (options = {}) => {
         const folder = options.folder === true;
         const files = await chooseFiles({
@@ -317,7 +426,11 @@ const createLocalFiles = (api, { filesPath = null } = {}) => {
         });
         if (!files.length) return { canceled: true };
         const batch = folder ? await collectFolder(files[0]) : { files, truncated: false };
-        return { ...await remember(batch.files), truncated: batch.truncated, folderPath: folder ? files[0] : null };
+        return {
+            ...await remember(batch.files, { onNameConflict: promptNameConflict }),
+            truncated: batch.truncated,
+            folderPath: folder ? files[0] : null,
+        };
     };
 
     const relink = (id, file) => updateRows(async (stored) => {
@@ -353,6 +466,14 @@ const createLocalFiles = (api, { filesPath = null } = {}) => {
         return { next: removed ? next : null, result: removed };
     });
 
+    const removeBatch = (ids) => updateRows((stored) => {
+        const target = new Set(Array.isArray(ids) ? ids : []);
+        if (!target.size) return { next: null, result: { removed: 0, remaining: stored.length } };
+        const next = stored.filter((row) => !target.has(row.id));
+        const removed = stored.length - next.length;
+        return { next: removed > 0 ? next : null, result: { removed, remaining: next.length } };
+    });
+
     const pruneMissing = () => updateRows(async (stored) => {
         const kept = [];
         let removed = 0;
@@ -366,7 +487,7 @@ const createLocalFiles = (api, { filesPath = null } = {}) => {
 
     const clearAll = () => updateRows(() => ({ next: [] }));
 
-    return { items, remember, pick, pickReplacement, relink, remove, pruneMissing, clearAll };
+    return { items, remember, pick, pickReplacement, relink, remove, removeBatch, pruneMissing, clearAll };
 };
 
 module.exports = {

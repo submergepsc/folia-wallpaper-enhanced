@@ -51,6 +51,35 @@ const createLibraryManager = (store) => {
         return { ...result, state };
     };
 
+    const addBlacklistBatch = async (wallpaperIds) => {
+        const clean = [...new Set((Array.isArray(wallpaperIds) ? wallpaperIds : []).map((v) => normalizeString(v, 128)).filter(Boolean))];
+        if (!clean.length) return { added: 0, state: await getState() };
+        const { state, result } = await store.update((draft) => {
+            const set = new Set(draft.blacklist);
+            let added = 0;
+            for (const id of clean) {
+                if (!set.has(id)) {
+                    set.add(id);
+                    added += 1;
+                }
+            }
+            draft.blacklist = [...set];
+            return { added };
+        });
+        return { ...result, state };
+    };
+
+    const removeBlacklistBatch = async (wallpaperIds) => {
+        const clean = new Set((Array.isArray(wallpaperIds) ? wallpaperIds : []).map((v) => normalizeString(v, 128)).filter(Boolean));
+        if (!clean.size) return { removed: 0, state: await getState() };
+        const { state, result } = await store.update((draft) => {
+            const before = draft.blacklist.length;
+            draft.blacklist = draft.blacklist.filter((id) => !clean.has(id));
+            return { removed: before - draft.blacklist.length };
+        });
+        return { ...result, state };
+    };
+
     const saveCollection = async ({ id = null, name, wallpaperIds = [] }) => {
         const cleanName = normalizeString(name, 80);
         if (!cleanName) throw new Error('合集名称不能为空');
@@ -290,6 +319,8 @@ const createLibraryManager = (store) => {
         getState,
         toggleFavorite,
         toggleBlacklist,
+        addBlacklistBatch,
+        removeBlacklistBatch,
         saveCollection,
         addToCollection,
         removeFromCollection,
