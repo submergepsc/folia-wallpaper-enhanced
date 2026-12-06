@@ -168,13 +168,17 @@ export default function activate(folium) {
     const mergeShadersIntoSnapshot = (rawSnap) => {
         const hiddenSet = new Set(rawSnap.state?.hiddenIds || []);
         const shaderItems = buildShaderItems(rawSnap.state?.customShaders).filter((it) => !hiddenSet.has(it.id));
-        const baseItems = (rawSnap.items || []).filter((it) => it.origin !== 'shader' && !hiddenSet.has(it.id));
+        const baseItems = (rawSnap.items || []).filter((it) => (
+            it.origin !== 'shader' && (it.origin === 'local' || !hiddenSet.has(it.id))
+        ));
         const items = [...baseItems, ...shaderItems];
         return {
             ...rawSnap,
             items,
             counts: {
                 ...(rawSnap.counts || {}),
+                we: baseItems.filter((it) => it.origin === 'we').length,
+                local: baseItems.filter((it) => it.origin === 'local').length,
                 shader: shaderItems.length,
                 total: items.length,
             },

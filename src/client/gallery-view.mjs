@@ -173,13 +173,6 @@ export const mountGalleryView = (container, controller) => {
             await controller.setIncludeWe(!includeWe);
             statusMessage = !includeWe ? '已开启 Wallpaper Engine 壁纸库' : '已关闭 Wallpaper Engine 壁纸库（仅使用本地与着色器）';
         }), includeWe ? 'default' : 'primary'));
-        const hiddenCount = (snap.state.hiddenIds || []).length;
-        if (hiddenCount > 0) {
-            topActions.appendChild(btn(`恢复已删WE (${hiddenCount})`, () => runAction(async () => {
-                const r = await controller.clearHiddenWallpapers();
-                statusMessage = `已恢复 ${r?.restored || hiddenCount} 项已移除的 WE/内置壁纸`;
-            })));
-        }
         topActions.appendChild(btn('重新扫描', () => runAction(() => controller.refreshLibrary(true), '壁纸库已刷新')));
         topActions.appendChild(btn('清理失效', () => runAction(async () => {
             const r = await controller.pruneMissingLocal();
