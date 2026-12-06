@@ -1,0 +1,16 @@
+{
+  "folium": 1,
+  "id": "folia-wallpaper-enhanced",
+  "name": "壁纸引擎（增强版）",
+  "version": "0.7.0",
+  "author": "submergepsc",
+  "description": "面向 Folia 0.8+ 的统一壁纸背景系统：融合 Wallpaper Engine（Scene/Web/Video）与本机图片/视频/文件夹批量导入，提供统一壁纸库、收藏、手动合集、黑名单、洗牌袋与多模式轮换、歌曲/专辑/歌手绑定、画面适配与快捷命令。",
+  "main": "main.cjs",
+  "client": "client.mjs",
+  "preview": "preview.jpg",
+  "permissions": [
+    "filesystem.data",
+    "theme.write"
+  ],
+  "folia": ">=0.8.0"
+}
