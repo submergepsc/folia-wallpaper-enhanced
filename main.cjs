@@ -165,7 +165,8 @@ module.exports = function activate(api) {
             includeWe ? refreshWe(refresh) : Promise.resolve({ items: [], currentId: null }),
             refreshCustom(),
         ]);
-        const weRaw = includeWe ? (we?.items || []) : [];
+        const hiddenSet = new Set(state.hiddenIds || []);
+        const weRaw = includeWe ? (we?.items || []).filter((it) => !hiddenSet.has(it.id)) : [];
         const candidates = [
             ...weRaw.map((it) => ({ raw: it, serialized: serializeWeItem(it, currentBase) })),
             ...custom.map((it) => ({ raw: it, serialized: serializeLocalItem(it, currentBase) })),
@@ -300,6 +301,8 @@ module.exports = function activate(api) {
     api.rpc.handle('state.toggleBlacklist', async (options = {}) => libraryMgr.toggleBlacklist(options?.id));
     api.rpc.handle('state.addBlacklistBatch', async (options = {}) => libraryMgr.addBlacklistBatch(options?.ids));
     api.rpc.handle('state.removeBlacklistBatch', async (options = {}) => libraryMgr.removeBlacklistBatch(options?.ids));
+    api.rpc.handle('state.hideWallpapersBatch', async (options = {}) => libraryMgr.hideWallpapersBatch(options?.ids));
+    api.rpc.handle('state.clearHiddenWallpapers', async () => libraryMgr.clearHiddenWallpapers());
     api.rpc.handle('state.saveCollection', async (options = {}) => libraryMgr.saveCollection(options || {}));
     api.rpc.handle('state.addToCollection', async (options = {}) => libraryMgr.addToCollection(options?.collectionId, options?.wallpaperIds));
     api.rpc.handle('state.removeFromCollection', async (options = {}) => libraryMgr.removeFromCollection(options?.collectionId, options?.wallpaperId));

@@ -173,6 +173,13 @@ export const mountGalleryView = (container, controller) => {
             await controller.setIncludeWe(!includeWe);
             statusMessage = !includeWe ? '已开启 Wallpaper Engine 壁纸库' : '已关闭 Wallpaper Engine 壁纸库（仅使用本地与着色器）';
         }), includeWe ? 'default' : 'primary'));
+        const hiddenCount = (snap.state.hiddenIds || []).length;
+        if (hiddenCount > 0) {
+            topActions.appendChild(btn(`恢复已删WE (${hiddenCount})`, () => runAction(async () => {
+                const r = await controller.clearHiddenWallpapers();
+                statusMessage = `已恢复 ${r?.restored || hiddenCount} 项已移除的 WE/内置壁纸`;
+            })));
+        }
         topActions.appendChild(btn('重新扫描', () => runAction(() => controller.refreshLibrary(true), '壁纸库已刷新')));
         topActions.appendChild(btn('清理失效', () => runAction(async () => {
             const r = await controller.pruneMissingLocal();
@@ -421,10 +428,10 @@ export const mountGalleryView = (container, controller) => {
                     selectedIds.clear();
                     const parts = [];
                     if (r.removedLocal > 0) parts.push(`移除本地引用 ${r.removedLocal} 项`);
-                    if (r.hiddenWe > 0) parts.push(`隐藏 WE/内置壁纸 ${r.hiddenWe} 项`);
+                    if (r.hiddenWe > 0) parts.push(`移除 WE/内置壁纸 ${r.hiddenWe} 项`);
                     if (r.deletedShaders > 0) parts.push(`删除自定义着色器 ${r.deletedShaders} 项`);
                     statusMessage = parts.length
-                        ? `已从 Folia 删除：${parts.join('，')}（不删除硬盘原文件）`
+                        ? `已从 Folia 彻底移除：${parts.join('，')}（已同步清除黑名单，不删硬盘原文件）`
                         : '所选壁纸已处理';
                 }), 'danger'));
             }

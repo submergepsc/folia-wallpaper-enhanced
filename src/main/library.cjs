@@ -88,6 +88,49 @@ const createLibraryManager = (store) => {
         return { ...result, state };
     };
 
+    const hideWallpapersBatch = async (wallpaperIds) => {
+        const clean = [...new Set((Array.isArray(wallpaperIds) ? wallpaperIds : []).map((v) => normalizeString(v, 128)).filter(Boolean))];
+        if (!clean.length) return { hidden: 0, state: await getState() };
+        const dropSet = new Set(clean);
+        const { state, result } = await store.update((draft) => {
+            const hiddenSet = new Set(draft.hiddenIds || []);
+            let hidden = 0;
+            for (const id of clean) {
+                if (!hiddenSet.has(id)) {
+                    hiddenSet.add(id);
+                    hidden += 1;
+                }
+            }
+            draft.hiddenIds = [...hiddenSet];
+            draft.blacklist = (draft.blacklist || []).filter((id) => !dropSet.has(id));
+            draft.favorites = (draft.favorites || []).filter((id) => !dropSet.has(id));
+            for (const col of draft.collections || []) {
+                col.wallpaperIds = (col.wallpaperIds || []).filter((id) => !dropSet.has(id));
+            }
+            for (const id of clean) {
+                if (draft.wallpaperMeta) delete draft.wallpaperMeta[id];
+                if (draft.perWallpaper) delete draft.perWallpaper[id];
+            }
+            draft.bindings = (draft.bindings || []).filter((b) => !(b?.target?.type === 'wallpaper' && dropSet.has(b.target.id)));
+            draft.timelines = (draft.timelines || []).map((tl) => ({
+                ...tl,
+                cues: (tl.cues || []).map((cue) => (dropSet.has(cue?.wallpaperId) ? { ...cue, wallpaperId: null } : cue))
+                    .filter((cue) => cue.wallpaperId || cue.presetId || cue.atmosphere),
+            })).filter((tl) => tl.cues.length > 0);
+            return { hidden };
+        });
+        return { ...result, state };
+    };
+
+    const clearHiddenWallpapers = async () => {
+        const { state, result } = await store.update((draft) => {
+            const restored = (draft.hiddenIds || []).length;
+            draft.hiddenIds = [];
+            return { restored };
+        });
+        return { ...result, state };
+    };
+
     const saveCollection = async ({ id = null, name, wallpaperIds = [] }) => {
         const cleanName = normalizeString(name, 80);
         if (!cleanName) throw new Error('合集名称不能为空');
@@ -418,6 +461,8 @@ const createLibraryManager = (store) => {
         toggleBlacklist,
         addBlacklistBatch,
         removeBlacklistBatch,
+        hideWallpapersBatch,
+        clearHiddenWallpapers,
         saveCollection,
         addToCollection,
         removeFromCollection,

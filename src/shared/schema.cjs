@@ -24,6 +24,7 @@ const defaultState = () => ({
     includeWe: true,
     favorites: [],
     blacklist: [],
+    hiddenIds: [],
     collections: [],
     smartCollections: [],
     bindings: [],
@@ -222,6 +223,7 @@ const sanitizeState = (raw) => {
     base.includeWe = raw.includeWe !== false;
     base.favorites = [...new Set((Array.isArray(raw.favorites) ? raw.favorites : []).map((v) => normalizeString(v, 128)).filter(Boolean))];
     base.blacklist = [...new Set((Array.isArray(raw.blacklist) ? raw.blacklist : []).map((v) => normalizeString(v, 128)).filter(Boolean))];
+    base.hiddenIds = [...new Set((Array.isArray(raw.hiddenIds) ? raw.hiddenIds : []).map((v) => normalizeString(v, 128)).filter(Boolean))];
 
     const dedupPush = (arr, sanitizer, target) => {
         const seen = new Set();

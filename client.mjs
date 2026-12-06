@@ -166,8 +166,9 @@ export default function activate(folium) {
     ];
 
     const mergeShadersIntoSnapshot = (rawSnap) => {
-        const shaderItems = buildShaderItems(rawSnap.state?.customShaders);
-        const baseItems = (rawSnap.items || []).filter((it) => it.origin !== 'shader');
+        const hiddenSet = new Set(rawSnap.state?.hiddenIds || []);
+        const shaderItems = buildShaderItems(rawSnap.state?.customShaders).filter((it) => !hiddenSet.has(it.id));
+        const baseItems = (rawSnap.items || []).filter((it) => it.origin !== 'shader' && !hiddenSet.has(it.id));
         const items = [...baseItems, ...shaderItems];
         return {
             ...rawSnap,
@@ -400,9 +401,9 @@ export default function activate(folium) {
                 if (unbl?.state) snapshot.state = unbl.state;
             }
             if (hideIds.length) {
-                const r = await folium.rpc.call('state.addBlacklistBatch', { ids: hideIds });
+                const r = await folium.rpc.call('state.hideWallpapersBatch', { ids: hideIds });
                 if (r?.state) snapshot.state = r.state;
-                hiddenWe = Number(r?.added) || 0;
+                hiddenWe = Number(r?.hidden) || 0;
             }
             for (const sid of customShaderIds) {
                 const r = await folium.rpc.call('state.deleteCustomShader', { id: sid });
@@ -574,6 +575,13 @@ export default function activate(folium) {
                 snapshot.state = res.state;
                 pickAndApply({ advanceTurn: false, recordHistory: false });
             }
+            return res;
+        },
+        async clearHiddenWallpapers() {
+            const res = await folium.rpc.call('state.clearHiddenWallpapers', {});
+            if (res?.state) snapshot.state = res.state;
+            await refreshLibrary({ changed: true });
+            pickAndApply({ keepCurrent: true });
             return res;
         },
         async getDiagnostics() {
