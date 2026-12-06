@@ -49,18 +49,26 @@ const scoreCandidate = (candidate, userRefs) => {
     return score;
 };
 
-const readStatInfo = async (absFile, knownSize = 0) => {
+const readStatInfo = async (absFile) => {
     try {
         const st = await fs.promises.stat(absFile);
-        if (!st.isFile()) return null;
-        return { size: st.size, mtimeMs: Math.round(st.mtimeMs || 0) };
+        return st.isFile() ? st : null;
     } catch {
-        return knownSize > 0 ? { size: knownSize, mtimeMs: 0 } : null;
+        return null;
     }
 };
 
-const fingerprintFile = async (absFile, size, mtimeMs) => {
-    const cacheKey = `${pathKey(absFile)}|${size}|${mtimeMs}`;
+const fileVersion = ({ size, mtimeMs, ctimeMs, ino }) => `${size}|${mtimeMs}|${ctimeMs}|${ino}`;
+
+const cacheHash = (key, digest) => {
+    if (hashCache.size >= MAX_HASH_CACHE) hashCache.delete(hashCache.keys().next().value);
+    hashCache.set(key, digest);
+    return digest;
+};
+
+const fingerprintSample = async (absFile, stat) => {
+    const { size } = stat;
+    const cacheKey = `sample|${pathKey(absFile)}|${fileVersion(stat)}`;
     const cached = hashCache.get(cacheKey);
     if (cached) return cached;
 
@@ -74,6 +82,7 @@ const fingerprintFile = async (absFile, size, mtimeMs) => {
         const headLen = Math.min(SAMPLE_BYTES, size);
         const headBuf = Buffer.allocUnsafe(headLen);
         const headRes = await fh.read(headBuf, 0, headLen, 0);
+        if (headRes.bytesRead !== headLen) return null;
         hash.update(headBuf.subarray(0, headRes.bytesRead));
 
         if (size > SAMPLE_BYTES) {
@@ -81,21 +90,47 @@ const fingerprintFile = async (absFile, size, mtimeMs) => {
             const tailLen = size - tailOffset;
             const tailBuf = Buffer.allocUnsafe(tailLen);
             const tailRes = await fh.read(tailBuf, 0, tailLen, tailOffset);
+            if (tailRes.bytesRead !== tailLen) return null;
             hash.update(tailBuf.subarray(0, tailRes.bytesRead));
         }
 
-        const digest = hash.digest('hex');
-        if (hashCache.size >= MAX_HASH_CACHE) {
-            const oldest = hashCache.keys().next().value;
-            if (oldest !== undefined) hashCache.delete(oldest);
-        }
-        hashCache.set(cacheKey, digest);
-        return digest;
+        if (fileVersion(await fh.stat()) !== fileVersion(stat)) return null;
+        return cacheHash(cacheKey, hash.digest('hex'));
     } catch {
         return null;
     } finally {
         if (fh) await fh.close().catch(() => {});
     }
+};
+
+const fingerprintContent = async (absFile, stat, sample) => {
+    if (stat.size <= SAMPLE_BYTES * 2) return sample;
+    const version = fileVersion(stat);
+    const cacheKey = `full|${pathKey(absFile)}|${version}`;
+    const cached = hashCache.get(cacheKey);
+    if (cached) return cached;
+
+    try {
+        const hash = crypto.createHash('sha256');
+        let bytesRead = 0;
+        for await (const chunk of fs.createReadStream(absFile)) {
+            hash.update(chunk);
+            bytesRead += chunk.length;
+        }
+        if (bytesRead !== stat.size || fileVersion(await fs.promises.stat(absFile)) !== version) return null;
+        return cacheHash(cacheKey, hash.digest('hex'));
+    } catch {
+        return null;
+    }
+};
+
+const sameFileContent = async (left, right) => {
+    const [a, b] = await Promise.all([readStatInfo(left), readStatInfo(right)]);
+    if (!a || !b || a.size !== b.size) return false;
+    const [sampleA, sampleB] = await Promise.all([fingerprintSample(left, a), fingerprintSample(right, b)]);
+    if (!sampleA || sampleA !== sampleB) return false;
+    const [fullA, fullB] = await Promise.all([fingerprintContent(left, a, sampleA), fingerprintContent(right, b, sampleB)]);
+    return Boolean(fullA && fullA === fullB);
 };
 
 const pickWinner = (group, userRefs) => {
@@ -114,8 +149,7 @@ const pickWinner = (group, userRefs) => {
 /**
  * Deduplicates merged WE + local wallpaper candidates without touching disk files:
  *  1. Exact normalized file path (removes WE <-> local overlaps).
- *  2. Exact file content fingerprint (size-bucketed 32KB head + 32KB tail SHA-256)
- *     for identical copies stored in different directories.
+ *  2. Full content fingerprints for candidates that match in size and sampled bytes.
  * Preserves items that carry user state (ratings/favorites/bindings/collections).
  *
  * @param {Array<{ raw: object, serialized: object }>} candidates
@@ -178,7 +212,7 @@ const dedupeLibraryCandidates = async (candidates, state = {}) => {
     ));
 
     const statResults = await Promise.all(sizeCandidates.map(async (c) => {
-        const info = await readStatInfo(c.raw.absFile, Number(c.raw?.sizeBytes) || 0);
+        const info = await readStatInfo(c.raw.absFile);
         return { c, info };
     }));
 
@@ -192,20 +226,29 @@ const dedupeLibraryCandidates = async (candidates, state = {}) => {
     }
 
     const droppedIdx = new Set();
-    for (const [size, bucket] of bySize.entries()) {
+    for (const bucket of bySize.values()) {
         if (bucket.length < 2) continue;
-        const hashed = await Promise.all(bucket.map(async (entry) => ({
-            c: entry.c,
-            hash: await fingerprintFile(entry.c.raw.absFile, size, entry.info.mtimeMs),
-        })));
-        const byHash = new Map();
-        for (const item of hashed) {
-            if (!item.hash) continue;
-            const group = byHash.get(item.hash);
-            if (group) group.push(item.c);
-            else byHash.set(item.hash, [item.c]);
+        const samples = await Promise.all(bucket.map((entry) => fingerprintSample(entry.c.raw.absFile, entry.info)));
+        const bySample = new Map();
+        for (const [index, sample] of samples.entries()) {
+            if (!sample) continue;
+            const group = bySample.get(sample);
+            if (group) group.push(bucket[index]);
+            else bySample.set(sample, [bucket[index]]);
         }
-        for (const group of byHash.values()) {
+
+        const byContent = new Map();
+        for (const [sample, group] of bySample) {
+            if (group.length < 2) continue;
+            for (const entry of group) {
+                const content = await fingerprintContent(entry.c.raw.absFile, entry.info, sample);
+                if (!content) continue;
+                const matches = byContent.get(content);
+                if (matches) matches.push(entry.c);
+                else byContent.set(content, [entry.c]);
+            }
+        }
+        for (const group of byContent.values()) {
             if (group.length < 2) continue;
             const winner = pickWinner(group, userRefs);
             for (const item of group) {
@@ -222,21 +265,15 @@ const dedupeLibraryCandidates = async (candidates, state = {}) => {
         .sort((a, b) => a.idx - b.idx)
         .map((c) => c.serialized);
 
-    const droppedLocalIds = [];
-    for (const list of duplicateLocalByWinner.values()) {
-        for (const id of list) droppedLocalIds.push(id);
-    }
-
     return {
         items: surviving,
         removedCount: candidates.length - surviving.length,
         duplicateLocalByWinner,
-        droppedLocalIds,
     };
 };
 
 module.exports = {
     dedupeLibraryCandidates,
-    fingerprintFile,
     pathKey,
+    sameFileContent,
 };

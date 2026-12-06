@@ -74,6 +74,7 @@ export const createRendererHost = ({ container, rpc, staticMode = false, onStatu
     let generation = 0;
     let activeSession = null;
     let activeAbort = null;
+    let pausedNow = false;
     const fadingOut = new Map();
     let currentMedia = null;
     let audioWasActive = false;
@@ -186,10 +187,16 @@ export const createRendererHost = ({ container, rpc, staticMode = false, onStatu
         };
     };
 
-    const createVideoLayer = (url, { fit = 'cover', focusX = 50, focusY = 50, speed = 1, paused = false } = {}) => {
+    const createVideoLayer = (url, { fit = 'cover', focusX = 50, focusY = 50, speed = 1 } = {}) => {
         const wrap = document.createElement('div');
         wrap.style.cssText = 'position:absolute;inset:0;opacity:0;transition:opacity 240ms ease;';
 
+        const backdrop = fit === 'blur-fill' ? document.createElement('canvas') : null;
+        const backdropContext = backdrop?.getContext('2d', { alpha: false });
+        if (backdrop) {
+            backdrop.style.cssText = 'position:absolute;inset:-5%;width:110%;height:110%;object-fit:cover;filter:blur(28px) brightness(0.6);';
+            wrap.appendChild(backdrop);
+        }
         const video = document.createElement('video');
         video.src = url;
         video.muted = true;
@@ -203,17 +210,40 @@ export const createRendererHost = ({ container, rpc, staticMode = false, onStatu
         video.style.cssText = `position:absolute;inset:0;width:100%;height:100%;object-fit:${objectFit};object-position:${focusX}% ${focusY}%;`;
         wrap.appendChild(video);
 
+        let backdropTime = -1;
+        const drawBackdrop = () => {
+            if (!backdropContext || video.readyState < 2 || video.currentTime === backdropTime) return;
+            const width = video.videoWidth;
+            const height = video.videoHeight;
+            if (!width || !height) return;
+            const scale = Math.min(1, 320 / Math.max(width, height));
+            const w = Math.max(1, Math.round(width * scale));
+            const h = Math.max(1, Math.round(height * scale));
+            if (backdrop.width !== w || backdrop.height !== h) {
+                backdrop.width = w;
+                backdrop.height = h;
+            }
+            try {
+                backdropContext.drawImage(video, 0, 0, w, h);
+                backdropTime = video.currentTime;
+            } catch {
+                // The foreground can still play if the current video frame cannot be drawn.
+            }
+        };
+        if (backdropContext) video.addEventListener('seeked', drawBackdrop);
+
+        let cleanupLoading;
         const ready = new Promise((resolve, reject) => {
             const onCanPlay = () => {
-                cleanupListeners();
-                if (!paused) Promise.resolve(video.play()).catch(() => {});
+                cleanupLoading();
+                drawBackdrop();
                 resolve();
             };
             const onErr = () => {
-                cleanupListeners();
+                cleanupLoading();
                 reject(new Error('Video decode failed'));
             };
-            const cleanupListeners = () => {
+            cleanupLoading = () => {
                 video.removeEventListener('loadeddata', onCanPlay);
                 video.removeEventListener('canplay', onCanPlay);
                 video.removeEventListener('error', onErr);
@@ -227,9 +257,12 @@ export const createRendererHost = ({ container, rpc, staticMode = false, onStatu
             el: wrap,
             ready,
             video,
+            step: backdropContext ? drawBackdrop : undefined,
             pause() { try { video.pause(); } catch {} },
             resume() { try { Promise.resolve(video.play()).catch(() => {}); } catch {} },
             dispose() {
+                cleanupLoading();
+                if (backdropContext) video.removeEventListener('seeked', drawBackdrop);
                 try {
                     video.pause();
                     video.removeAttribute('src');
@@ -328,10 +361,17 @@ export const createRendererHost = ({ container, rpc, staticMode = false, onStatu
     const waitForLayer = (layer, signal) => {
         stage.appendChild(layer.el);
         return new Promise((resolve, reject) => {
-            const onAbort = () => reject(signal.reason);
+            const finish = (callback) => (value) => {
+                clearTimeout(timer);
+                signal.removeEventListener('abort', onAbort);
+                callback(value);
+            };
+            const fail = finish(reject);
+            const onAbort = () => fail(signal.reason);
+            const timer = setTimeout(() => fail(new Error('Wallpaper load timeout')), 10_000);
             signal.addEventListener('abort', onAbort, { once: true });
             if (signal.aborted) onAbort();
-            layer.ready.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
+            layer.ready.then(finish(resolve), fail);
         });
     };
 
@@ -341,6 +381,7 @@ export const createRendererHost = ({ container, rpc, staticMode = false, onStatu
         if (activeAbort) activeAbort.abort();
         const abort = new AbortController();
         activeAbort = abort;
+        pausedNow = paused;
 
         currentKind = wallpaper?.kind || null;
         kenBurnsPhase = 0;
@@ -377,7 +418,7 @@ export const createRendererHost = ({ container, rpc, staticMode = false, onStatu
                         paused,
                     });
                 } else if (wallpaper.kind === 'video' || wallpaper.kind === 'we-video') {
-                    candidate = createVideoLayer(wallpaper.fileUrl, { fit, focusX, focusY, speed, paused });
+                    candidate = createVideoLayer(wallpaper.fileUrl, { fit, focusX, focusY, speed });
                 } else if (wallpaper.kind === 'we-scene' || wallpaper.kind === 'we-web') {
                     candidate = await createWeLayer(wallpaper, { fit, weProps, signal: abort.signal });
                 } else {
@@ -403,7 +444,8 @@ export const createRendererHost = ({ container, rpc, staticMode = false, onStatu
             applyTransitionEnter(candidate.el, settings.transition || 'fade');
             const previous = activeSession;
             activeSession = candidate;
-            if (paused) candidate.pause?.();
+            if (pausedNow) candidate.pause?.();
+            else candidate.resume?.();
             if (currentMedia) candidate.setMedia?.(currentMedia);
             if (previous) {
                 const delay = settings.transition === 'none' ? 0 : 420;
@@ -425,6 +467,7 @@ export const createRendererHost = ({ container, rpc, staticMode = false, onStatu
     };
 
     const setPaused = (isPaused) => {
+        pausedNow = isPaused;
         if (isPaused) activeSession?.pause?.();
         else activeSession?.resume?.();
     };
@@ -514,8 +557,11 @@ export const createRendererHost = ({ container, rpc, staticMode = false, onStatu
     };
     const setWeProperties = (properties) => { activeSession?.setProperties?.(properties); };
     const setAdaptiveDim = ({ auto = autoDimExtra, night = nightDimExtra } = {}) => {
-        autoDimExtra = Math.max(0, Math.min(55, Number(auto) || 0));
-        nightDimExtra = Math.max(0, Math.min(30, Number(night) || 0));
+        const nextAuto = Math.max(0, Math.min(55, Number(auto) || 0));
+        const nextNight = Math.max(0, Math.min(30, Number(night) || 0));
+        if (nextAuto === autoDimExtra && nextNight === nightDimExtra) return;
+        autoDimExtra = nextAuto;
+        nightDimExtra = nextNight;
         applyFilters(currentSettings, currentOverride);
     };
     const setAtmosphereOverride = (mode) => {

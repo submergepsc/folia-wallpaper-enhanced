@@ -234,29 +234,15 @@ const circularHueDist = (h1, h2) => {
         return { wallpaper: null, wallpaperId: null, reason: 'empty', ruleId: null };
     };
 
-    const previous = (items = []) => {
+    const moveInHistory = (items, blacklist, direction, reason) => {
         const byId = new Map(items.map((it) => [it.id, it]));
-        while (historyIndex > 0) {
-            historyIndex -= 1;
-            const id = history[historyIndex];
-            const item = byId.get(id);
-            if (item && item.status !== 'missing' && item.status !== 'invalid') {
+        const excluded = new Set(blacklist);
+        for (let index = historyIndex + direction; index >= 0 && index < history.length; index += direction) {
+            const item = byId.get(history[index]);
+            if (item && !excluded.has(item.id) && item.status !== 'missing' && item.status !== 'invalid') {
+                historyIndex = index;
                 lastSelectedId = item.id;
-                return { wallpaper: item, wallpaperId: item.id, reason: 'history:prev', ruleId: null };
-            }
-        }
-        return null;
-    };
-
-    const nextFromHistory = (items = []) => {
-        const byId = new Map(items.map((it) => [it.id, it]));
-        while (historyIndex < history.length - 1) {
-            historyIndex += 1;
-            const id = history[historyIndex];
-            const item = byId.get(id);
-            if (item && item.status !== 'missing' && item.status !== 'invalid') {
-                lastSelectedId = item.id;
-                return { wallpaper: item, wallpaperId: item.id, reason: 'history:next', ruleId: null };
+                return { wallpaper: item, wallpaperId: item.id, reason, ruleId: null };
             }
         }
         return null;
@@ -272,8 +258,8 @@ const circularHueDist = (h1, h2) => {
 
     return {
         select,
-        previous,
-        nextFromHistory,
+        previous: (items = [], blacklist = []) => moveInHistory(items, blacklist, -1, 'history:prev'),
+        nextFromHistory: (items = [], blacklist = []) => moveInHistory(items, blacklist, 1, 'history:next'),
         getHistory: () => [...history],
         getHistoryIndex: () => historyIndex,
         reset,

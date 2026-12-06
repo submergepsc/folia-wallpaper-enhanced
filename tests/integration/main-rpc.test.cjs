@@ -53,3 +53,40 @@ test('T-12: main.cjs activates, serves RPCs, and disposes cleanly across reload 
         await fs.promises.rm(tmp, { recursive: true, force: true });
     }
 });
+
+test('cleaning missing references preserves healthy copies and their metadata', async (t) => {
+    const temp = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'fwe-rpc-prune-'));
+    const root = await fs.promises.realpath(temp);
+    t.after(() => fs.promises.rm(root, { recursive: true, force: true }));
+    const rows = ['a', 'b', 'c'].map((letter) => ({
+        id: `local-${letter.repeat(24)}`, path: path.join(root, `${letter}.bmp`),
+    }));
+    const image = Buffer.alloc(96 * 1024, 0x41);
+    await Promise.all(rows.slice(0, 2).map((row) => fs.promises.writeFile(row.path, image)));
+    await fs.promises.writeFile(path.join(root, 'local-files.json'), JSON.stringify(rows));
+    await fs.promises.writeFile(path.join(root, 'state.json'), JSON.stringify({
+        includeWe: false,
+        favorites: rows.map((row) => row.id),
+        collections: [{ id: 'group', name: 'Group', wallpaperIds: rows.map((row) => row.id) }],
+    }));
+
+    const handlers = new Map();
+    const cleanup = activate({
+        storage: { paths: { data: root } },
+        rpc: { handle: (name, handler) => handlers.set(name, handler) },
+        onDispose() {},
+    });
+    try {
+        const before = await handlers.get('library.snapshot')();
+        assert.equal(before.counts.deduped, 1);
+        const pruned = await handlers.get('local.pruneMissing')();
+        assert.equal(pruned.removedMissing, 1);
+        assert.equal(pruned.remaining, 2);
+        const { state } = await handlers.get('library.snapshot')();
+        const healthyIds = rows.slice(0, 2).map((row) => row.id);
+        assert.deepEqual(state.favorites, healthyIds);
+        assert.deepEqual(state.collections[0].wallpaperIds, healthyIds);
+    } finally {
+        await cleanup();
+    }
+});

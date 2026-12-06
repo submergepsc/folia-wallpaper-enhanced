@@ -92,6 +92,17 @@ test('Priority order: locked > song > album > artist > collection, plus history 
     assert.equal(next.wallpaperId, 'wp-5');
 });
 
+test('history skips blacklisted wallpapers in either direction', () => {
+    const items = makeItems(3);
+    const scheduler = createWallpaperScheduler();
+    for (const { id } of items) scheduler.select({ items, fixedId: id });
+
+    const blacklist = [items[1].id];
+    assert.equal(scheduler.previous(items, blacklist).wallpaperId, items[0].id);
+    assert.equal(scheduler.previous(items, blacklist), null);
+    assert.equal(scheduler.nextFromHistory(items, blacklist).wallpaperId, items[2].id);
+});
+
 test('missing bindings are skipped and an active lower-priority collection keeps its current wallpaper', () => {
     const items = [
         { id: 'missing', status: 'missing' },

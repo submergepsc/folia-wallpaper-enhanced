@@ -395,9 +395,10 @@ const createLibraryManager = (store) => {
         return { ...result, state };
     };
 
-    const pruneOrphanLocalIds = async (validLocalIds) => {
+    const pruneOrphanLocalIds = async (validLocalIds, { onlyIds = null } = {}) => {
         const valid = validLocalIds instanceof Set ? validLocalIds : new Set(Array.isArray(validLocalIds) ? validLocalIds : []);
-        const isDeadLocal = (id) => typeof id === 'string' && id.startsWith('local-') && !valid.has(id);
+        const isDeadLocal = (id) => typeof id === 'string' && id.startsWith('local-')
+            && !valid.has(id) && (!onlyIds || onlyIds.has(id));
         const current = await getState();
         let hasOrphans = current.favorites.some(isDeadLocal)
             || current.blacklist.some(isDeadLocal)

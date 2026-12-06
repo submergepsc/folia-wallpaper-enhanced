@@ -93,4 +93,10 @@ test('loopback servers serve a registered project while denying out-of-scope fil
         assert.equal(await reply.text(), '789');
         assert.equal((await fetch(url + 'external/clip.mp4')).status, 404);
     }
+    const web = servers[0];
+    const asset = `${web.origin}/clip.mp4`;
+    assert.equal((await fetch(asset)).status, 404);
+    const fromProject = await fetch(asset, { headers: { Referer: `${web.base}/index.html` } });
+    assert.equal(fromProject.status, 200);
+    assert.equal(await fromProject.text(), '0123456789');
 });

@@ -281,7 +281,7 @@ export default function activate(folium) {
         refreshLibrary: (rescan) => refreshLibrary({ rescan }),
         async nextWallpaper() {
             lockedId = null;
-            const fromHist = scheduler.nextFromHistory(snapshot.items);
+            const fromHist = scheduler.nextFromHistory(snapshot.items, snapshot.state.blacklist);
             if (fromHist) {
                 explicitId = fromHist.wallpaperId;
                 return showDecision(fromHist);
@@ -291,7 +291,7 @@ export default function activate(folium) {
             return next;
         },
         async prevWallpaper() {
-            const prev = scheduler.previous(snapshot.items);
+            const prev = scheduler.previous(snapshot.items, snapshot.state.blacklist);
             if (!prev) return null;
             lockedId = null;
             explicitId = prev.wallpaperId;
@@ -576,7 +576,8 @@ export default function activate(folium) {
         async importConfig(payload, replace = false) {
             const res = await folium.rpc.call('config.import', { payload, replace });
             if (res?.state) {
-                snapshot.state = res.state;
+                snapshot = mergeShadersIntoSnapshot({ ...snapshot, state: res.state });
+                if (replace) await refreshLibrary({ changed: true });
                 pickAndApply({ advanceTurn: false, recordHistory: false });
             }
             return res;
@@ -632,6 +633,9 @@ export default function activate(folium) {
 
             let mountedKey = null;
             let renderRequest = 0;
+            let posterRequest = 0;
+            let posterUrl = null;
+            let posterProfile = null;
             let presentedWallpaper = null;
             let lastTrackKey = null;
             let lastPolicy = null;
@@ -647,49 +651,59 @@ export default function activate(folium) {
                 themeFollower.update(mode, art);
             };
 
+            const syncAdaptiveDim = (settings) => {
+                const auto = posterProfile && settings.autoReadability !== false
+                    ? recommendedAutoDim(posterProfile.luminance, { isDaylight: Boolean(ctx.getTheme?.()?.isDaylight) })
+                    : 0;
+                host.setAdaptiveDim?.({ auto, night: nightModeDimOffset(new Date().getHours(), settings.nightSoftDim === true) });
+            };
+
+            const shouldSyncVideo = (settings, override) => (!ctx.isPaused() || settings.syncPause !== false)
+                && (settings.videoSync === true || override?.videoSync === true);
+
             const applyCurrent = (epoch, forceRemount = false) => {
                 const settings = ctx.getSettings();
                 const wp = currentWallpaper || (ctx.staticMode
                     ? snapshot.items.find((item) => item.status !== 'missing' && item.previewUrl) : null);
                 const override = wp ? snapshot.state.perWallpaper?.[wp.id] || null : null;
                 const weProps = wp ? snapshot.state.weProperties?.[wp.id] || null : null;
-                host.setAdaptiveDim?.({
-                    night: nightModeDimOffset(new Date().getHours(), settings.nightSoftDim === true),
-                });
+                const nextPoster = wp?.previewUrl || wp?.artUrl || (wp?.kind === 'image' ? wp.fileUrl : null) || null;
+                if (posterUrl !== nextPoster) {
+                    posterUrl = nextPoster;
+                    posterProfile = null;
+                    const sample = ++posterRequest;
+                    if (posterUrl) {
+                        void samplePosterProfile(posterUrl).then((profile) => {
+                            if (sample !== posterRequest || !profile) return;
+                            posterProfile = profile;
+                            syncAdaptiveDim(ctx.getSettings());
+                            const savedHue = snapshot.state.wallpaperMeta?.[wp.id]?.hue ?? null;
+                            // A stored 0 may come from an older build coercing an unknown hue.
+                            if (activeMount() === mountHandle && (savedHue === null || savedHue === 0) && profile.hue !== savedHue) {
+                                void controller.setWallpaperMeta(wp.id, { hue: profile.hue }).catch(() => {});
+                            }
+                        });
+                    }
+                }
                 host.applyFilters(settings, override);
-                const key = JSON.stringify([wp?.id, wp?.fileUrl, wp?.previewUrl, epoch, settings.fit, settings.videoSpeed]);
+                syncAdaptiveDim(settings);
+                const key = JSON.stringify([wp?.id, wp?.fileUrl, wp?.previewUrl, wp?.artUrl, wp?.fragmentSource, epoch, settings.fit, settings.videoSpeed]);
                 if (!forceRemount && key === mountedKey) return;
                 mountedKey = key;
                 const request = ++renderRequest;
-                if (wp && (wp.previewUrl || wp.artUrl || wp.kind === 'image')) {
-                    const posterUrl = wp.previewUrl || wp.artUrl || wp.fileUrl;
-                    void samplePosterProfile(posterUrl).then((profile) => {
-                        if (request !== renderRequest || !profile) return;
-                        if (settings.autoReadability !== false) {
-                            const isDaylight = Boolean(ctx.getTheme?.()?.isDaylight);
-                            host.setAdaptiveDim?.({ auto: recommendedAutoDim(profile.luminance, { isDaylight }) });
-                        } else {
-                            host.setAdaptiveDim?.({ auto: 0 });
-                        }
-                        if (profile.hue !== null && snapshot.state.wallpaperMeta?.[wp.id]?.hue == null) {
-                            void controller.setWallpaperMeta(wp.id, { hue: profile.hue }).catch(() => {});
-                        }
-                    });
-                } else {
-                    host.setAdaptiveDim?.({ auto: 0 });
-                }
-                void host.mountWallpaper(wp, { settings, override, weProps, paused: ctx.isPaused() }).then(({ mounted, video }) => {
+                rotation.detach();
+                const paused = ctx.isPaused() && settings.syncPause !== false;
+                void host.mountWallpaper(wp, { settings, override, weProps, paused }).then(({ mounted, video }) => {
                     if (request !== renderRequest || ctx.staticMode) return;
+                    if (wp) rotation.attach({ id: wp.id, kind: wp.kind, video: mounted ? video : null, epoch });
                     if (wp && mounted) {
                         presentedWallpaper = wp;
-                        rotation.attach({ id: wp.id, kind: wp.kind, video, epoch });
-                        if (video && (settings.videoSync === true || override?.videoSync === true)) {
+                        if (video && shouldSyncVideo(ctx.getSettings(), override)) {
                             const pb = readPlayback();
                             host.syncVideoPosition({ songPosition: pb.position, offsetSec: override?.videoOffsetSec || 0, force: true });
                         }
                     } else if (!wp) {
                         presentedWallpaper = null;
-                        rotation.detach();
                     }
                     syncTheme(ctx.getSettings());
                 });
@@ -711,7 +725,7 @@ export default function activate(folium) {
             const sync = ({ seeked = false } = {}) => {
                 const settings = ctx.getSettings();
                 const paused = ctx.isPaused();
-                host.setPaused(paused);
+                host.setPaused(paused && settings.syncPause !== false);
                 if (ctx.staticMode) {
                     applyCurrent(turn);
                     return;
@@ -756,7 +770,7 @@ export default function activate(folium) {
                 updateMedia(pb);
                 lyrics = settings.chorusBoost !== false ? readLyrics() : [];
                 const override = presentedWallpaper ? snapshot.state.perWallpaper?.[presentedWallpaper.id] : null;
-                if (settings.videoSync === true || override?.videoSync === true) {
+                if (shouldSyncVideo(settings, override)) {
                     host.syncVideoPosition({ songPosition: pb.position, offsetSec: override?.videoOffsetSec || 0, force: seeked });
                 }
                 syncTheme(settings);
@@ -778,7 +792,8 @@ export default function activate(folium) {
 
             const unChange = ctx.onChange(() => sync());
             const unFrame = ctx.staticMode ? null : ctx.onFrame((now) => {
-                const fpsLimit = Math.max(15, Math.min(60, Number(ctx.getSettings().fpsLimit) || 30));
+                const settings = ctx.getSettings();
+                const fpsLimit = Math.max(15, Math.min(60, Number(settings.fpsLimit) || 30));
                 const minIntervalMs = 1000 / fpsLimit;
                 if (now - lastFrameTime < minIntervalMs * 0.9) return;
                 const dtSec = Math.min(0.1, Math.max(0.001, (now - lastFrameTime) / 1000));
@@ -791,7 +806,7 @@ export default function activate(folium) {
                 }
                 const pb = readPlayback();
                 const isChorus = !paused && isChorusAtPosition(lyrics, pb.position);
-                host.pushFrame({ bands, paused, isChorus, dtSec });
+                host.pushFrame({ bands, paused: paused && settings.syncPause !== false, isChorus, dtSec });
             });
             const unPoll = ctx.staticMode ? null : ctx.every(1000, () => sync());
             const onPointerMove = (ev) => {
@@ -810,6 +825,7 @@ export default function activate(folium) {
 
             return () => {
                 renderRequest += 1;
+                posterRequest += 1;
                 const wasPrimary = activeMount() === mountHandle;
                 liveMounts.delete(mountHandle);
                 if (!ctx.staticMode && typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
@@ -868,6 +884,7 @@ export default function activate(folium) {
     const cmdBind = folium.registries.commands.register({
         id: 'bind-current-song',
         label: { 'zh-CN': '将当前壁纸绑定到正在播放的歌曲', en: 'Bind Wallpaper to Current Song' },
+        globalShortcut: true,
         async run() {
             const song = readPlayback().song;
             const { songKey, label } = songMatchKeys(song);
@@ -897,7 +914,7 @@ export default function activate(folium) {
         async run() {
             const cur = manualAtmosphereOverride || activeMount()?.getSettings()?.atmosphere || 'none';
             const next = ATMOS_CYCLE[(ATMOS_CYCLE.indexOf(cur) + 1) % ATMOS_CYCLE.length];
-            manualAtmosphereOverride = next === 'none' ? null : next;
+            manualAtmosphereOverride = next;
             for (const mount of liveMounts) mount.sync();
             const msg = `前景氛围：${ATMOS_LABEL[next]}`;
             folium.ui?.toast?.(msg);

@@ -6,7 +6,7 @@ const crypto = require('crypto');
 const { execFile } = require('child_process');
 const { MAX_LOCAL_FILES } = require('../shared/schema.cjs');
 const { readLegacyValue } = require('./legacy-data.cjs');
-const { fingerprintFile } = require('./dedupe.cjs');
+const { sameFileContent } = require('./dedupe.cjs');
 
 const LIMIT = MAX_LOCAL_FILES;
 const ANIMATED_IMAGE = /\.(gif|apng)$/i;
@@ -280,21 +280,6 @@ const createLocalFiles = (api, { filesPath = null } = {}) => {
         return task;
     };
 
-    const isSameFileContent = async (pathA, sizeA, pathB) => {
-        try {
-            const stB = await fs.promises.stat(pathB);
-            if (!stB.isFile() || stB.size !== sizeA) return false;
-            const stA = await fs.promises.stat(pathA);
-            const [hA, hB] = await Promise.all([
-                fingerprintFile(pathA, stA.size, Math.round(stA.mtimeMs || 0)),
-                fingerprintFile(pathB, stB.size, Math.round(stB.mtimeMs || 0)),
-            ]);
-            return Boolean(hA && hB && hA === hB);
-        } catch {
-            return false;
-        }
-    };
-
     const remember = (files, { conflictResolution = 'skip', onNameConflict = null, externalPaths = null } = {}) => updateRows(async (stored) => {
         const known = new Map(stored.map((row) => [pathKey(row.path), row.id]));
         const externalSet = externalPaths instanceof Set ? externalPaths : null;
@@ -329,7 +314,7 @@ const createLocalFiles = (api, { filesPath = null } = {}) => {
             const base = path.basename(item.absFile).toLowerCase();
             const sameNameRow = knownByName.get(base);
             if (sameNameRow) {
-                const identical = await isSameFileContent(item.absFile, item.sizeBytes, sameNameRow.path);
+                const identical = await sameFileContent(item.absFile, sameNameRow.path);
                 if (identical) {
                     firstId ||= sameNameRow.id;
                     duplicates += 1;
@@ -490,21 +475,27 @@ const createLocalFiles = (api, { filesPath = null } = {}) => {
 
     const removeBatch = (ids) => updateRows((stored) => {
         const target = new Set(Array.isArray(ids) ? ids : []);
-        if (!target.size) return { next: null, result: { removed: 0, remaining: stored.length } };
-        const next = stored.filter((row) => !target.has(row.id));
-        const removed = stored.length - next.length;
-        return { next: removed > 0 ? next : null, result: { removed, remaining: next.length } };
+        const removedIds = [];
+        const next = stored.filter((row) => {
+            if (!target.has(row.id)) return true;
+            removedIds.push(row.id);
+            return false;
+        });
+        return { next: removedIds.length ? next : null, result: { removed: removedIds.length, removedIds, remaining: next.length } };
     });
 
     const pruneMissing = () => updateRows(async (stored) => {
         const kept = [];
-        let removed = 0;
+        const removedIds = [];
         for (const row of stored) {
-            const item = await mediaItem(row.path);
-            if (item && pathKey(row.path) === pathKey(item.absFile)) kept.push(row);
-            else removed += 1;
+            const exists = await fs.promises.stat(row.path).then(
+                (stat) => stat.isFile(),
+                (error) => error.code !== 'ENOENT' && error.code !== 'ENOTDIR',
+            );
+            if (exists) kept.push(row);
+            else removedIds.push(row.id);
         }
-        return removed > 0 ? { next: kept, result: { removed, remaining: kept.length } } : { next: null, result: { removed: 0, remaining: stored.length } };
+        return { next: removedIds.length ? kept : null, result: { removed: removedIds.length, removedIds, remaining: kept.length } };
     });
 
     const clearAll = () => updateRows(() => ({ next: [] }));

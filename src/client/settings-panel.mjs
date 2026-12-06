@@ -85,7 +85,7 @@ export const mountSettingsPanel = (container, panelCtx, controller) => {
     let kindFilter = 'all';
     let statusFilter = 'all';
     let libraryPage = 0;
-    let librarySearch = null;
+    const focusableFields = new Map();
     let onlyFavorites = false;
     let statusMessage = '';
     let draftColName = '';
@@ -96,6 +96,15 @@ export const mountSettingsPanel = (container, panelCtx, controller) => {
     let wePropsCache = { id: null, properties: [], overrides: {} };
     let diagCache = null;
     let exportBuffer = '';
+    let shaderDraftName = '';
+    let shaderDraftCode = `precision mediump float;
+uniform float u_time;
+uniform vec2 u_resolution;
+uniform float u_energy;
+void main(){
+  vec2 uv = gl_FragCoord.xy / max(u_resolution, vec2(1.0));
+  gl_FragColor = vec4(0.1 + 0.4 * sin(u_time + uv.x * 3.0), 0.15 + u_energy * 0.5, 0.35 + 0.4 * uv.y, 1.0);
+}`;
 
     const root = el('div', 'display:flex;flex-direction:column;gap:10px;font-size:12px;color:inherit;');
     const styleEl = document.createElement('style');
@@ -386,7 +395,7 @@ export const mountSettingsPanel = (container, panelCtx, controller) => {
         importRow.appendChild(btn('重新扫描', () => runAction(() => controller.refreshLibrary(true), '壁纸库已刷新')));
         importRow.appendChild(btn('清理失效引用', () => runAction(async () => {
             const r = await controller.pruneMissingLocal();
-            setStatus(r?.removed > 0 ? `已清理 ${r.removed} 条失效本地引用` : '没有失效的本地引用');
+            setStatus(r?.removedMissing > 0 ? `已清理 ${r.removedMissing} 条失效本地引用` : '没有失效的本地引用');
         })));
         wrap.appendChild(importRow);
 
@@ -409,7 +418,7 @@ export const mountSettingsPanel = (container, panelCtx, controller) => {
         search.placeholder = '搜索标题、标签或 Workshop ID';
         search.setAttribute('aria-label', '搜索壁纸');
         search.value = query;
-        librarySearch = search;
+        focusableFields.set('librarySearch', search);
         filterRow.appendChild(search);
 
         const results = el('div', 'display:flex;flex-direction:column;gap:8px;');
@@ -425,6 +434,7 @@ export const mountSettingsPanel = (container, panelCtx, controller) => {
                 query, source: sourceFilter, kind: kindFilter, status: statusFilter,
                 favorites: onlyFavorites ? snap.state.favorites : null,
                 excludeBlacklist: snap.state.blacklist,
+                wallpaperMeta: snap.state.wallpaperMeta,
             });
             const pageSize = 48;
             const pages = Math.max(1, Math.ceil(matches.length / pageSize));
@@ -918,6 +928,7 @@ export const mountSettingsPanel = (container, panelCtx, controller) => {
                 transition: panelCtx.settings.get().transition ?? 'fade',
                 atmosphere: panelCtx.settings.get().atmosphere ?? 'none',
                 pulseStrength: Number(panelCtx.settings.get().pulseStrength ?? 20),
+                parallaxStrength: Number(panelCtx.settings.get().parallaxStrength ?? 0),
                 kenBurns: Boolean(panelCtx.settings.get().kenBurns ?? false),
                 chorusBoost: Boolean(panelCtx.settings.get().chorusBoost ?? true),
                 lyricBandDim: Number(panelCtx.settings.get().lyricBandDim ?? 0),
@@ -933,7 +944,7 @@ export const mountSettingsPanel = (container, panelCtx, controller) => {
             const ops = el('div', 'display:flex;gap:4px;');
             ops.appendChild(btn('套用', () => {
                 const patch = {};
-                for (const k of ['fit', 'blurPx', 'dim', 'vignette', 'saturation', 'contrast', 'temperature', 'filmGrain', 'transition', 'atmosphere', 'pulseStrength', 'kenBurns', 'chorusBoost', 'lyricBandDim', 'lyricBandPos']) {
+                for (const k of ['fit', 'blurPx', 'dim', 'vignette', 'saturation', 'contrast', 'temperature', 'filmGrain', 'transition', 'atmosphere', 'pulseStrength', 'parallaxStrength', 'kenBurns', 'chorusBoost', 'lyricBandDim', 'lyricBandPos']) {
                     if (preset[k] !== undefined) patch[k] = preset[k];
                 }
                 panelCtx.settings.set(patch);
@@ -973,6 +984,7 @@ export const mountSettingsPanel = (container, panelCtx, controller) => {
         area.placeholder = '点击“导出配置 JSON”生成备份，或粘贴导出内容后点击下方导入';
         area.value = exportBuffer;
         area.addEventListener('input', () => { exportBuffer = area.value; });
+        focusableFields.set('config', area);
         wrap.appendChild(area);
 
         const impRow = el('div', 'display:flex;gap:6px;');
@@ -988,16 +1000,22 @@ export const mountSettingsPanel = (container, panelCtx, controller) => {
         shWrap.appendChild(el('div', 'font-weight:600;', `自定义 GLSL 着色器（${customShaders.length}）`));
         const shName = el('input', 'padding:5px 8px;border-radius:6px;border:1px solid color-mix(in srgb,currentColor 20%,transparent);background:color-mix(in srgb,currentColor 6%,transparent);color:inherit;font-size:12px;');
         shName.placeholder = '着色器名称（支持 uniform u_time / u_resolution / u_energy / u_chorus）';
+        shName.value = shaderDraftName;
+        shName.addEventListener('input', () => { shaderDraftName = shName.value; });
+        focusableFields.set('shaderName', shName);
         const shCode = el('textarea', 'width:100%;min-height:80px;padding:6px;border-radius:6px;border:1px solid color-mix(in srgb,currentColor 20%,transparent);background:color-mix(in srgb,currentColor 6%,transparent);color:inherit;font-family:monospace;font-size:11px;');
-        shCode.value = 'precision mediump float;\nuniform float u_time;\nuniform vec2 u_resolution;\nuniform float u_energy;\nvoid main(){\n  vec2 uv = gl_FragCoord.xy / max(u_resolution, vec2(1.0));\n  gl_FragColor = vec4(0.1 + 0.4 * sin(u_time + uv.x * 3.0), 0.15 + u_energy * 0.5, 0.35 + 0.4 * uv.y, 1.0);\n}';
+        shCode.value = shaderDraftCode;
+        shCode.addEventListener('input', () => { shaderDraftCode = shCode.value; });
+        focusableFields.set('shaderCode', shCode);
         shWrap.appendChild(shName);
         shWrap.appendChild(shCode);
         shWrap.appendChild(btn('保存并加入壁纸库', () => runAction(async () => {
-            const title = shName.value.trim();
+            const submittedName = shName.value;
+            const title = submittedName.trim();
             const fragmentSource = shCode.value.trim();
             if (!title || !fragmentSource) return;
             await controller.saveCustomShader({ title, fragmentSource });
-            shName.value = '';
+            if (shaderDraftName === submittedName) shaderDraftName = '';
         }, '自定义着色器已保存，可在「壁纸库 → GLSL 着色器」中选用'), 'primary'));
         for (const s of customShaders) {
             const row = el('div', 'display:flex;justify-content:space-between;align-items:center;padding:5px 8px;border-radius:6px;background:color-mix(in srgb,currentColor 5%,transparent);');
@@ -1014,9 +1032,9 @@ export const mountSettingsPanel = (container, panelCtx, controller) => {
 
     const render = () => {
         if (disposed) return;
-        const searchPosition = librarySearch && document.activeElement === librarySearch
-            ? [librarySearch.selectionStart, librarySearch.selectionEnd] : null;
-        librarySearch = null;
+        const activeField = [...focusableFields].find(([, field]) => field === document.activeElement);
+        const position = activeField?.[1] ? [activeField[1].selectionStart, activeField[1].selectionEnd] : null;
+        focusableFields.clear();
         root.innerHTML = '';
         root.appendChild(renderTabs());
         if (statusMessage) {
@@ -1027,9 +1045,10 @@ export const mountSettingsPanel = (container, panelCtx, controller) => {
         else if (activeTab === 'collections') root.appendChild(renderCollectionsTab());
         else if (activeTab === 'rotation') root.appendChild(renderRotationTab());
         else root.appendChild(renderDiagnosticsTab());
-        if (searchPosition && librarySearch) {
-            librarySearch.focus({ preventScroll: true });
-            librarySearch.setSelectionRange(...searchPosition);
+        const nextField = activeField && focusableFields.get(activeField[0]);
+        if (nextField) {
+            nextField.focus({ preventScroll: true });
+            nextField.setSelectionRange(...position);
         }
     };
 

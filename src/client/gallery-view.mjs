@@ -176,15 +176,9 @@ export const mountGalleryView = (container, controller) => {
         topActions.appendChild(btn('重新扫描', () => runAction(() => controller.refreshLibrary(true), '壁纸库已刷新')));
         topActions.appendChild(btn('清理失效', () => runAction(async () => {
             const r = await controller.pruneMissingLocal();
-            if (r?.removed > 0) {
-                const parts = [];
-                if (r.removedMissing > 0) parts.push(`${r.removedMissing} 条失效引用`);
-                if (r.removedDuplicates > 0) parts.push(`${r.removedDuplicates} 条重复本地引用`);
-                if (r.removedOrphans > 0) parts.push(`${r.removedOrphans} 条孤儿元数据`);
-                statusMessage = `已清理 ${parts.length ? parts.join('、') : `${r.removed} 条记录`}`;
-            } else {
-                statusMessage = '没有失效、重复或孤儿记录';
-            }
+            statusMessage = r?.removedMissing > 0
+                ? `已清理 ${r.removedMissing} 条失效引用${r.removedOrphans ? `及 ${r.removedOrphans} 条关联记录` : ''}`
+                : '没有失效的本地引用';
         })));
         header.appendChild(topActions);
         topSticky.appendChild(header);
@@ -300,6 +294,7 @@ export const mountGalleryView = (container, controller) => {
                 query, source: sourceFilter, kind: kindFilter,
                 favorites: onlyFavorites ? snap.state.favorites : null,
                 excludeBlacklist: onlyBlacklisted ? [] : snap.state.blacklist,
+                wallpaperMeta: metaMap,
             });
             const scoped = onlyBlacklisted ? base.filter((it) => blacklistSet.has(it.id)) : base;
             if (minRating <= 0) return scoped;
@@ -315,6 +310,7 @@ export const mountGalleryView = (container, controller) => {
             batchBar.style.display = 'flex';
             batchBar.appendChild(el('span', 'font-weight:600;', `已选 ${selectedIds.size} / ${filtered.length} 项`));
             batchBar.appendChild(btn('全选当前', () => {
+                selectedIds.clear();
                 for (const it of filtered) selectedIds.add(it.id);
                 drawGrid();
             }));
@@ -435,6 +431,12 @@ export const mountGalleryView = (container, controller) => {
             gridWrap.innerHTML = '';
             pagerBar.innerHTML = '';
             const filtered = getFiltered();
+            if (selectedIds.size) {
+                const filteredIds = new Set(filtered.map((item) => item.id));
+                for (const id of selectedIds) {
+                    if (!filteredIds.has(id)) selectedIds.delete(id);
+                }
+            }
             drawBatchBar(filtered);
 
             if (!filtered.length) {

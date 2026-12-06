@@ -91,6 +91,7 @@ test('Folium 1.10 registers, loads a wallpaper, writes settings and unregisters'
     };
     const stop = activate(folium);
     const [bg] = definitions;
+    assert.equal(definitions.filter((definition) => definition.globalShortcut).length, 5);
     const settings = {};
     for (const field of bg.settings) {
         assert.equal(typeof field.key, 'string');

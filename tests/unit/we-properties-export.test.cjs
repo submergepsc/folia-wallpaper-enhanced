@@ -30,7 +30,10 @@ test('Presets, WE property overrides, and portable config export/import round-tr
         const storeA = createStateStore(null, { filePath: path.join(tmp, 'a.json') });
         const libA = createLibraryManager(storeA);
 
-        await libA.savePreset({ name: 'Late Night', fit: 'blur-fill', dim: 45, kenBurns: true, lyricBandDim: 30, lyricBandPos: 'center' });
+        await libA.savePreset({ name: 'Late Night', fit: 'blur-fill', dim: 45, kenBurns: true, parallaxStrength: 75, lyricBandDim: 30, lyricBandPos: 'center' });
+        await libA.setWallpaperMeta('unsampled', { rating: 5 });
+        await libA.setWallpaperMetaBatch(['tagged'], { addTags: ['night'] });
+        await libA.setWallpaperMeta('red', { hue: 0 });
         await libA.setWeProperties('we-123', { show_clock: false, speed: 1.2 });
         const b = await libA.upsertBinding({
             scope: 'album',
@@ -52,6 +55,10 @@ test('Presets, WE property overrides, and portable config export/import round-tr
         const snapB = await libB.getState();
         assert.equal(snapB.presets.length, 1);
         assert.equal(snapB.presets[0].name, 'Late Night');
+        assert.equal(snapB.presets[0].parallaxStrength, 75);
+        assert.equal(snapB.wallpaperMeta.unsampled.hue, null);
+        assert.equal(snapB.wallpaperMeta.tagged.hue, null);
+        assert.equal(snapB.wallpaperMeta.red.hue, 0);
         assert.equal(snapB.weProperties['we-123'].speed, 1.2);
         assert.equal(snapB.bindings[0].enabled, false);
 

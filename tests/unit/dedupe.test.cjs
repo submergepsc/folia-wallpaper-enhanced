@@ -52,7 +52,8 @@ test('dedupe removes byte-identical copies in different folders without collapsi
         await fs.promises.mkdir(dirB);
 
         const payload1 = Buffer.alloc(96 * 1024, 0x41);
-        const payload2 = Buffer.alloc(96 * 1024, 0x42);
+        const payload2 = Buffer.from(payload1);
+        payload2[48 * 1024] = 0x42;
         const fileA = path.join(dirA, '17639881218182528.mp4');
         const fileB = path.join(dirB, '17639881218182528.mp4');
         const fileDifferent = path.join(dirB, 'different_same_size.mp4');
@@ -94,8 +95,11 @@ test('local-files remember detects same-name different-content conflicts: defaul
 
         const fileA = path.join(dirA, 'hero.jpg');
         const fileB = path.join(dirB, 'hero.jpg');
-        await fs.promises.writeFile(fileA, Buffer.from('original-image-content-A'));
-        await fs.promises.writeFile(fileB, Buffer.from('updated-image-content-BBBB'));
+        const original = Buffer.alloc(96 * 1024, 0x41);
+        const updated = Buffer.from(original);
+        updated[48 * 1024] = 0x42;
+        await fs.promises.writeFile(fileA, original);
+        await fs.promises.writeFile(fileB, updated);
 
         const lf = createLocalFiles(null, { filesPath: path.join(tmp, 'local-files.json') });
         const first = await lf.remember([fileA]);

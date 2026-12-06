@@ -26,13 +26,16 @@ let sharedCanvas = null;
 let idbPromise = null;
 
 /**
- * Strip ephemeral loopback port/origin so the cache key survives Folia restarts
- * (e.g., `http://127.0.0.1:54321/f/local-abc?v=123` -> `/f/local-abc?v=123`).
+ * Loopback ports and capability prefixes change when the media server restarts.
+ * Keep the wallpaper ID, file path and asset revision in the cache key.
  */
 const stableCacheKey = (url) => {
     try {
         const u = new URL(url);
-        return `${u.pathname}${u.search}`;
+        if (u.protocol === 'http:' && u.hostname === '127.0.0.1' && /^\/[a-f0-9]{32}\/[fi]\//.test(u.pathname)) {
+            return `${u.pathname.slice(33)}${u.search}`;
+        }
+        return `${u.origin}${u.pathname}${u.search}`;
     } catch {
         return String(url || '');
     }

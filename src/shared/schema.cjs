@@ -88,7 +88,10 @@ const sanitizeWallpaperMeta = (entry) => {
     const customTags = [...new Set((Array.isArray(entry.customTags) ? entry.customTags : [])
         .map((t) => normalizeString(t, 48).toLowerCase())
         .filter(Boolean))].slice(0, 24);
-    const hue = Number.isFinite(Number(entry.hue)) ? ((Number(entry.hue) % 360) + 360) % 360 : null;
+    const rawHue = entry.hue;
+    const degrees = typeof rawHue === 'number' || (typeof rawHue === 'string' && rawHue.trim())
+        ? Number(rawHue) : NaN;
+    const hue = Number.isFinite(degrees) ? ((degrees % 360) + 360) % 360 : null;
     if (rating === 0 && !customTags.length && hue === null) return null;
     return { rating, customTags, hue };
 };
@@ -189,6 +192,7 @@ const sanitizePreset = (entry) => {
         temperature: clampNumber(entry.temperature, 0, -100, 100),
         filmGrain: clampNumber(entry.filmGrain, 0, 0, 100),
         pulseStrength: clampNumber(entry.pulseStrength, 20, 0, 100),
+        ...(entry.parallaxStrength === undefined ? {} : { parallaxStrength: clampNumber(entry.parallaxStrength, 0, 0, 100) }),
         kenBurns: entry.kenBurns === true,
         chorusBoost: entry.chorusBoost !== false,
         lyricBandDim: clampNumber(entry.lyricBandDim, 0, 0, 80),

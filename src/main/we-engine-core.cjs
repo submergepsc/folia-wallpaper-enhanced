@@ -54,11 +54,12 @@ const MIME = {
     '.flac': 'audio/flac',
 };
 
-const isFile = async (value) => {
+const readFileStat = async (value) => {
     try {
-        return (await fs.promises.stat(value)).isFile();
+        const stat = await fs.promises.stat(value);
+        return stat.isFile() ? stat : null;
     } catch {
-        return false;
+        return null;
     }
 };
 
@@ -202,6 +203,19 @@ const readCurrentDesktopWallpaper = async (engineDir) => {
     };
 };
 
+const relativeProjectPath = (value) => typeof value === 'string' ? value.replace(/\\/g, '/') : null;
+const isScenePackage = (file) => typeof file === 'string' && /\.pkg$/i.test(file);
+
+const findScenePackage = async (dir, declaredFile) => {
+    const candidates = isScenePackage(declaredFile) ? new Set([declaredFile, 'scene.pkg']) : ['scene.pkg'];
+    for (const rel of candidates) {
+        const pkgPath = await safeResolveInside(dir, rel);
+        const stat = pkgPath && await readFileStat(pkgPath);
+        if (stat) return { pkgPath, stat };
+    }
+    return null;
+};
+
 /*
  * 一个壁纸目录 → 一条库条目。
  * Scene、Web、Video 由各自的渲染器处理。仅预览的项目也可进入库。
@@ -215,19 +229,19 @@ const readWallpaper = async (dir, source, idPrefix) => {
     const inferred = /\.(mp4|m4v|webm|mov|mkv|avi|wmv|flv|ts)$/i.test(project.file || '') ? 'video'
         : /\.html?$/i.test(project.file || '') ? 'web' : 'scene';
     const kind = String(project.type || inferred).trim().toLowerCase() || inferred;
-    const fileRel = typeof project.file === 'string' ? project.file : null;
-    const previewRel = typeof project.preview === 'string' ? project.preview : null;
+    const fileRel = relativeProjectPath(project.file);
+    const previewRel = relativeProjectPath(project.preview);
     const [fileAbs, previewAbs] = await Promise.all([
         safeResolveInside(dir, fileRel),
         safeResolveInside(dir, previewRel),
     ]);
-    const [hasFile, hasPreview] = await Promise.all([
-        fileAbs ? isFile(fileAbs) : false,
-        previewAbs ? isFile(previewAbs) : false,
+    const [fileStat, previewStat] = await Promise.all([
+        fileAbs ? readFileStat(fileAbs) : null,
+        previewAbs ? readFileStat(previewAbs) : null,
     ]);
 
     let live = null;
-    if (hasFile) {
+    if (fileStat) {
         const ext = path.extname(fileAbs).toLowerCase();
         if (kind === 'video' && /^\.(mp4|m4v|webm|mov|mkv)$/.test(ext)) {
             live = 'video';
@@ -235,8 +249,9 @@ const readWallpaper = async (dir, source, idPrefix) => {
             live = 'web';
         }
     }
-    const pkgPath = kind === 'scene' ? await safeResolveInside(dir, 'scene.pkg') : null;
-    if (!hasPreview && !live && !(pkgPath && await isFile(pkgPath))) {
+    if (!previewStat && !live && !(kind === 'scene' && (
+        (fileStat && isScenePackage(fileRel)) || await findScenePackage(dir)
+    ))) {
         return null;
     }
 
@@ -249,10 +264,11 @@ const readWallpaper = async (dir, source, idPrefix) => {
         live,
         source,
         workshopId,
-        file: hasFile ? fileRel : null,
-        preview: hasPreview ? previewRel : null,
-        absFile: hasFile ? fileAbs : null,
-        absPreview: hasPreview ? previewAbs : null,
+        file: fileStat ? fileRel : null,
+        preview: previewStat ? previewRel : null,
+        absFile: fileStat ? fileAbs : null,
+        absPreview: previewStat ? previewAbs : null,
+        assetVersion: fileStat ? `${fileStat.size}-${fileStat.mtimeMs}` : null,
         tags: Array.isArray(project.tags) ? project.tags.filter((tag) => typeof tag === 'string').slice(0, 6) : [],
     };
 };
@@ -324,9 +340,9 @@ const manifestCache = new Map();
 const MANIFEST_CACHE_ENTRIES = 8;
 
 const pkgKeyOf = async (item) => {
-    const pkgPath = await safeResolveInside(item.dir, 'scene.pkg');
-    if (!pkgPath) throw new Error('Scene package unavailable');
-    const stat = await fs.promises.stat(pkgPath);
+    const found = await findScenePackage(item.dir, item.file);
+    if (!found) throw new Error('Scene package unavailable');
+    const { pkgPath, stat } = found;
     return { pkgPath, stat, key: `${pkgPath}:${stat.size}:${Math.round(stat.mtimeMs)}` };
 };
 
@@ -571,6 +587,14 @@ const corsHeaders = (request) => (
         : {}
 );
 
+const parseByteRange = (header, size) => {
+    const match = /^bytes=(\d*)-(\d*)$/.exec(header ?? '');
+    if (!match || (!match[1] && !match[2])) return null;
+    const start = match[1] ? Number(match[1]) : Math.max(0, size - Number(match[2]));
+    const end = match[1] && match[2] ? Math.min(Number(match[2]), size - 1) : size - 1;
+    return { start, end, valid: start <= end && start < size };
+};
+
 const serveFile = async (request, response, filePath, { allowRange = true } = {}, tokenPrefix = '', documentHeaders = null) => {
     let stat;
     try {
@@ -615,17 +639,14 @@ const serveFile = async (request, response, filePath, { allowRange = true } = {}
         return;
     }
 
-    const range = allowRange ? /^bytes=(\d*)-(\d*)$/.exec(request.headers.range ?? '') : null;
-    if (range && (range[1] || range[2])) {
-        let start = range[1] ? Number(range[1]) : Math.max(0, stat.size - Number(range[2]));
-        let end = range[1] && range[2] ? Number(range[2]) : stat.size - 1;
-        end = Math.min(end, stat.size - 1);
-        if (Number.isNaN(start) || Number.isNaN(end) || start > end || start >= stat.size) {
+    const range = allowRange ? parseByteRange(request.headers.range, stat.size) : null;
+    if (range) {
+        const { start, end, valid } = range;
+        if (!valid) {
             response.writeHead(416, { ...headers, 'Content-Range': `bytes */${stat.size}` });
             response.end();
             return;
         }
-        start = Math.max(0, start);
         response.writeHead(206, {
             ...headers,
             'Content-Length': String(end - start + 1),
@@ -680,10 +701,23 @@ const startWebServer = (item) => new Promise((resolve, reject) => {
     const token = crypto.randomBytes(16).toString('hex');
     const tokenPrefix = `/${token}`;
     const root = item.dir;
+    const inProject = (pathname) => pathname === tokenPrefix || pathname.startsWith(`${tokenPrefix}/`);
+    let origin;
     const server = http.createServer(async (request, response) => {
         try {
-            const url = new URL(request.url, 'http://127.0.0.1');
-            if (url.pathname !== tokenPrefix && !url.pathname.startsWith(`${tokenPrefix}/`)) {
+            const url = new URL(request.url, origin);
+            if (!inProject(url.pathname)) {
+                // Keep root-relative assets behind the same capability as the referring project page.
+                const referer = request.headers.referer;
+                const from = referer && URL.canParse(referer) ? new URL(referer) : null;
+                if ((request.method === 'GET' || request.method === 'HEAD') && from?.origin === origin && inProject(from.pathname)) {
+                    response.writeHead(307, {
+                        Location: `${tokenPrefix}${url.pathname}${url.search}`,
+                        'Cache-Control': 'no-store',
+                    });
+                    response.end();
+                    return;
+                }
                 response.writeHead(404, { 'Cache-Control': 'no-store' });
                 response.end();
                 return;
@@ -718,7 +752,10 @@ const startWebServer = (item) => new Promise((resolve, reject) => {
                 response.end('Not found');
                 return;
             }
-            await serveFile(request, response, target, {}, tokenPrefix, { 'Content-Security-Policy': WEB_CSP });
+            await serveFile(request, response, target, {}, tokenPrefix, {
+                'Content-Security-Policy': WEB_CSP,
+                'Referrer-Policy': 'same-origin',
+            });
         } catch (error) {
             try {
                 response.writeHead(500, { 'Cache-Control': 'no-store' });
@@ -731,7 +768,7 @@ const startWebServer = (item) => new Promise((resolve, reject) => {
     server.on('error', reject);
     server.listen(0, '127.0.0.1', () => {
         const address = server.address();
-        const origin = `http://127.0.0.1:${address.port}`;
+        origin = `http://127.0.0.1:${address.port}`;
         resolve({ server, token, origin, base: `${origin}/${token}`, dir: root });
     });
 });
@@ -1132,16 +1169,14 @@ const startServer = (getLibrary, getCustomFiles = () => []) => new Promise((reso
                 }
                 const headers = {
                     'Content-Type': art.mime,
-                    'Content-Length': String(art.body.length),
                     ...corsHeaders(request),
                     'Accept-Ranges': 'bytes',
                     'Cache-Control': 'private, max-age=3600',
                 };
-                const range = /^bytes=(\d*)-(\d*)$/.exec(request.headers.range ?? '');
-                if (range && (range[1] || range[2])) {
-                    const start = range[1] ? Number(range[1]) : 0;
-                    const end = range[2] ? Math.min(Number(range[2]), art.body.length - 1) : art.body.length - 1;
-                    if (start > end || start >= art.body.length) {
+                const range = parseByteRange(request.headers.range, art.body.length);
+                if (range) {
+                    const { start, end, valid } = range;
+                    if (!valid) {
                         response.writeHead(416, { ...headers, 'Content-Range': `bytes */${art.body.length}` });
                         response.end();
                         return;
@@ -1154,7 +1189,7 @@ const startServer = (getLibrary, getCustomFiles = () => []) => new Promise((reso
                     response.end(request.method === 'HEAD' ? undefined : art.body.subarray(start, end + 1));
                     return;
                 }
-                response.writeHead(200, headers);
+                response.writeHead(200, { ...headers, 'Content-Length': String(art.body.length) });
                 response.end(request.method === 'HEAD' ? undefined : art.body);
                 return;
             }

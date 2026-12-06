@@ -32,6 +32,7 @@ export const songMatchKeys = (song) => {
 export const filterWallpapers = (items, {
     query = '', source = 'all', kind = 'all', status = 'ready',
     favorites = null, collectionIds = null, excludeBlacklist = null,
+    wallpaperMeta = {},
 } = {}) => {
     const q = normalizePart(query).toLowerCase();
     const favSet = favorites ? new Set(favorites) : null;
@@ -55,7 +56,8 @@ export const filterWallpapers = (items, {
             else if (kind !== 'image' && kind !== 'video' && item.kind !== kind) return false;
         }
         if (q) {
-            const hay = `${item.title || ''} ${(item.tags || []).join(' ')} ${item.workshopId || ''}`.toLowerCase();
+            const tags = [...(item.tags || []), ...(wallpaperMeta[item.id]?.customTags || [])];
+            const hay = `${item.title || ''} ${tags.join(' ')} ${item.workshopId || ''}`.toLowerCase();
             if (!hay.includes(q)) return false;
         }
         return true;

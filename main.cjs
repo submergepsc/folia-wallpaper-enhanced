@@ -44,7 +44,6 @@ module.exports = function activate(api) {
     let weLibrary = null;
     let customList = [];
     let lastDedupedLocalByWinner = new Map();
-    let lastDroppedLocalIds = [];
     let dedupeReady = false;
     let localRevision = 0;
     let scanPromise = null;
@@ -113,8 +112,9 @@ module.exports = function activate(api) {
         const previewUrl = currentBase && item.preview
             ? `${currentBase}/i/${enc}/r/${item.preview.split('/').map(encodeURIComponent).join('/')}`
             : (currentBase && kind === 'we-scene' ? `${currentBase}/i/${enc}/art` : null);
+        const videoVersion = kind === 'we-video' && (item.assetVersion || (item.createdAt && `${item.sizeBytes}-${item.createdAt}`));
         const fileUrl = currentBase && item.file
-            ? `${currentBase}/i/${enc}/r/${item.file.split('/').map(encodeURIComponent).join('/')}`
+            ? `${currentBase}/i/${enc}/r/${item.file.split('/').map(encodeURIComponent).join('/')}${videoVersion ? `?v=${encodeURIComponent(videoVersion)}` : ''}`
             : null;
         return {
             id: item.id,
@@ -171,9 +171,8 @@ module.exports = function activate(api) {
             ...weRaw.map((it) => ({ raw: it, serialized: serializeWeItem(it, currentBase) })),
             ...custom.map((it) => ({ raw: it, serialized: serializeLocalItem(it, currentBase) })),
         ];
-        const { items, removedCount, duplicateLocalByWinner, droppedLocalIds } = await dedupeLibraryCandidates(candidates, state);
+        const { items, removedCount, duplicateLocalByWinner } = await dedupeLibraryCandidates(candidates, state);
         lastDedupedLocalByWinner = duplicateLocalByWinner || new Map();
-        lastDroppedLocalIds = droppedLocalIds || [];
         dedupeReady = true;
         const weCount = items.filter((item) => item.origin === 'we').length;
         const localCount = items.filter((item) => item.origin === 'local').length;
@@ -211,9 +210,9 @@ module.exports = function activate(api) {
         return set;
     };
 
-    const syncOrphanState = async () => {
-        const validIds = new Set(customList.map((it) => it.id));
-        return libraryMgr.pruneOrphanLocalIds(validIds);
+    const syncOrphanState = async (removedIds) => {
+        const validIds = new Set([...customList, ...(weLibrary?.items || [])].map((it) => it.id));
+        return libraryMgr.pruneOrphanLocalIds(validIds, { onlyIds: new Set(removedIds) });
     };
 
     api.rpc.handle('local.pick', async (options = {}) => {
@@ -247,7 +246,7 @@ module.exports = function activate(api) {
         const res = targets.length ? await localFiles.removeBatch(targets) : { removed: 0 };
         if (res.removed > 0) {
             await refreshCustom();
-            await syncOrphanState();
+            await syncOrphanState(res.removedIds);
         }
         return { removed: res.removed > 0, count: res.removed };
     });
@@ -265,30 +264,22 @@ module.exports = function activate(api) {
         const res = await localFiles.removeBatch([...expanded]);
         if (res.removed > 0) {
             await refreshCustom();
-            await syncOrphanState();
+            await syncOrphanState(res.removedIds);
         }
         return res;
     });
 
     api.rpc.handle('local.pruneMissing', async () => {
-        await buildSnapshot({ refresh: false });
-        const missingRes = await localFiles.pruneMissing();
-        let dupRemoved = 0;
-        if (lastDroppedLocalIds.length > 0) {
-            const dupRes = await localFiles.removeBatch(lastDroppedLocalIds);
-            dupRemoved = dupRes.removed || 0;
-        }
-        if ((missingRes.removed || 0) + dupRemoved > 0) {
-            await refreshCustom();
-        }
-        const orphanRes = await syncOrphanState();
-        const totalRemoved = (missingRes.removed || 0) + dupRemoved + (orphanRes.removedRefs || 0);
+        const { removed, removedIds, remaining } = await localFiles.pruneMissing();
+        if (!removed) return { removed: 0, removedMissing: 0, removedDuplicates: 0, removedOrphans: 0, remaining };
+        await refreshCustom();
+        const { removedRefs } = await syncOrphanState(removedIds);
         return {
-            removed: totalRemoved,
-            removedMissing: missingRes.removed || 0,
-            removedDuplicates: dupRemoved,
-            removedOrphans: orphanRes.removedRefs || 0,
-            remaining: customList.length,
+            removed: removed + removedRefs,
+            removedMissing: removed,
+            removedDuplicates: 0,
+            removedOrphans: removedRefs,
+            remaining,
         };
     });
     api.rpc.handle('local.relink', async (options = {}) => {
