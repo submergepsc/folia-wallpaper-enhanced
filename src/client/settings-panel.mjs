@@ -87,6 +87,11 @@ export const mountSettingsPanel = (container, panelCtx, controller) => {
     let librarySearch = null;
     let onlyFavorites = false;
     let statusMessage = '';
+    let draftColName = '';
+    let draftSmartName = '';
+    let draftSmartQuery = '';
+    let draftSmartOrigin = 'all';
+    let draftSmartRating = '0';
     let wePropsCache = { id: null, properties: [], overrides: {} };
     let diagCache = null;
     let exportBuffer = '';
@@ -511,12 +516,15 @@ export const mountSettingsPanel = (container, panelCtx, controller) => {
         const createRow = el('div', 'display:flex;gap:6px;');
         const nameInput = el('input', 'flex:1;padding:5px 8px;border-radius:6px;border:1px solid color-mix(in srgb,currentColor 20%,transparent);background:color-mix(in srgb,currentColor 6%,transparent);color:inherit;font-size:12px;');
         nameInput.placeholder = '新建合集名称';
+        nameInput.value = draftColName;
+        nameInput.addEventListener('input', () => { draftColName = nameInput.value; });
         createRow.appendChild(nameInput);
         createRow.appendChild(btn('创建合集', () => runAction(async () => {
             const name = nameInput.value.trim();
-            if (!name) return;
+            if (!name) { nameInput.focus(); throw new Error('请先输入合集名称'); }
             const seedIds = snap.currentWallpaper ? [snap.currentWallpaper.id] : [];
             await controller.saveCollection({ name, wallpaperIds: seedIds });
+            draftColName = '';
             nameInput.value = '';
         }, '合集已创建'), 'primary'));
         wrap.appendChild(createRow);
@@ -553,24 +561,35 @@ export const mountSettingsPanel = (container, panelCtx, controller) => {
         const smRow = el('div', 'display:flex;gap:6px;flex-wrap:wrap;');
         const smName = el('input', 'flex:1;min-width:110px;padding:5px 8px;border-radius:6px;border:1px solid color-mix(in srgb,currentColor 20%,transparent);background:color-mix(in srgb,currentColor 6%,transparent);color:inherit;font-size:12px;');
         smName.placeholder = '智能合集名（如：夜间视频）';
+        smName.value = draftSmartName;
+        smName.addEventListener('input', () => { draftSmartName = smName.value; });
         const smOrigin = el('select', 'padding:5px 6px;border-radius:6px;border:1px solid color-mix(in srgb,currentColor 20%,transparent);background:color-mix(in srgb,currentColor 6%,transparent);color:inherit;font-size:12px;');
         for (const [v, t] of [['all', '任意来源'], ['we', '仅 WE'], ['local', '仅本地'], ['shader', '仅 Shader']]) {
-            const o = document.createElement('option'); o.value = v; o.textContent = t; smOrigin.appendChild(o);
+            const o = document.createElement('option'); o.value = v; o.textContent = t;
+            if (v === draftSmartOrigin) o.selected = true;
+            smOrigin.appendChild(o);
         }
+        smOrigin.addEventListener('change', () => { draftSmartOrigin = smOrigin.value; });
         const smQuery = el('input', 'width:100px;padding:5px 8px;border-radius:6px;border:1px solid color-mix(in srgb,currentColor 20%,transparent);background:color-mix(in srgb,currentColor 6%,transparent);color:inherit;font-size:12px;');
         smQuery.placeholder = '关键词/标签';
+        smQuery.value = draftSmartQuery;
+        smQuery.addEventListener('input', () => { draftSmartQuery = smQuery.value; });
         const smRating = el('select', 'padding:5px 6px;border-radius:6px;border:1px solid color-mix(in srgb,currentColor 20%,transparent);background:color-mix(in srgb,currentColor 6%,transparent);color:inherit;font-size:12px;');
         for (const [v, t] of [['0', '任意星级'], ['3', '3星+'], ['4', '4星+'], ['5', '仅5星']]) {
-            const o = document.createElement('option'); o.value = v; o.textContent = t; smRating.appendChild(o);
+            const o = document.createElement('option'); o.value = v; o.textContent = t;
+            if (v === draftSmartRating) o.selected = true;
+            smRating.appendChild(o);
         }
+        smRating.addEventListener('change', () => { draftSmartRating = smRating.value; });
         smRow.appendChild(smName); smRow.appendChild(smOrigin); smRow.appendChild(smQuery); smRow.appendChild(smRating);
         smRow.appendChild(btn('创建智能合集', () => runAction(async () => {
             const name = smName.value.trim();
-            if (!name) return;
+            if (!name) { smName.focus(); throw new Error('请先输入智能合集名称'); }
             await controller.saveSmartCollection({
                 name,
                 rules: { origin: smOrigin.value, query: smQuery.value.trim(), kinds: [], tags: [], onlyFavorites: false, minRating: Number(smRating.value) || 0 },
             });
+            draftSmartName = ''; draftSmartQuery = '';
             smName.value = ''; smQuery.value = '';
         }, '智能合集已创建'), 'primary'));
         wrap.appendChild(smRow);
