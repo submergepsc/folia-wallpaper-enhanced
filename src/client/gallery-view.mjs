@@ -211,9 +211,11 @@ export const mountGalleryView = (container, controller) => {
         // Build collection filter options (manual + smart collections)
         const manualCols = snap.state.collections || [];
         const smartCols = snap.state.smartCollections || [];
+        const itemIdSet = new Set(snap.items.map((it) => it.id));
         const colOptions = [['', '全部合集']];
         for (const c of manualCols) {
-            colOptions.push([`col:${c.id}`, `📁 ${c.name} (${(c.wallpaperIds || []).length})`]);
+            const visibleCnt = (c.wallpaperIds || []).filter((id) => itemIdSet.has(id) && (onlyBlacklisted ? blacklistSet.has(id) : !blacklistSet.has(id))).length;
+            colOptions.push([`col:${c.id}`, `📁 ${c.name} (${visibleCnt})`]);
         }
         for (const sc of smartCols) {
             const cnt = evaluateSmartCollection(sc, snap.items, {

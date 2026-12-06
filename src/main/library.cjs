@@ -329,16 +329,14 @@ const createLibraryManager = (store) => {
             draft.wallpaperMeta = draft.wallpaperMeta || {};
             let updated = 0;
             for (const wid of cleanIds) {
-                const prev = draft.wallpaperMeta[wid] || { rating: 0, customTags: [] };
+                const prev = draft.wallpaperMeta[wid] || { rating: 0, customTags: [], hue: null };
                 const nextRating = typeof rating === 'number' ? Math.max(0, Math.min(5, Math.round(rating))) : (prev.rating || 0);
                 const nextTags = cleanTags.length
                     ? [...new Set([...(prev.customTags || []), ...cleanTags])].slice(0, 12)
                     : (prev.customTags || []);
-                if (nextRating === 0 && nextTags.length === 0) {
-                    delete draft.wallpaperMeta[wid];
-                } else {
-                    draft.wallpaperMeta[wid] = { rating: nextRating, customTags: nextTags };
-                }
+                const clean = sanitizeWallpaperMeta({ ...prev, rating: nextRating, customTags: nextTags });
+                if (clean) draft.wallpaperMeta[wid] = clean;
+                else delete draft.wallpaperMeta[wid];
                 updated += 1;
             }
             return { updated };
