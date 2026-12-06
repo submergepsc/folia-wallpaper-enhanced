@@ -168,6 +168,11 @@ export const mountGalleryView = (container, controller) => {
             const r = await controller.pickLocal({ folder: true, watch: true });
             if (!r?.canceled) statusMessage = formatImportSummary('已导入并监听', r);
         })));
+        const includeWe = snap.state.includeWe !== false;
+        topActions.appendChild(btn(includeWe ? 'WE库: 开' : 'WE库: 关', () => runAction(async () => {
+            await controller.setIncludeWe(!includeWe);
+            statusMessage = !includeWe ? '已开启 Wallpaper Engine 壁纸库' : '已关闭 Wallpaper Engine 壁纸库（仅使用本地与着色器）';
+        }), includeWe ? 'default' : 'primary'));
         topActions.appendChild(btn('重新扫描', () => runAction(() => controller.refreshLibrary(true), '壁纸库已刷新')));
         topActions.appendChild(btn('清理失效', () => runAction(async () => {
             const r = await controller.pruneMissingLocal();

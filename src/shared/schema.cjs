@@ -21,6 +21,7 @@ const clampNumber = (value, fallback, min, max) => {
 const defaultState = () => ({
     schemaVersion: SCHEMA_VERSION,
     revision: 1,
+    includeWe: true,
     favorites: [],
     blacklist: [],
     collections: [],
@@ -218,6 +219,7 @@ const sanitizeState = (raw) => {
     const base = defaultState();
     if (!isObject(raw)) return base;
     base.revision = Math.max(1, Math.round(clampNumber(raw.revision, 1, 1, Number.MAX_SAFE_INTEGER)));
+    base.includeWe = raw.includeWe !== false;
     base.favorites = [...new Set((Array.isArray(raw.favorites) ? raw.favorites : []).map((v) => normalizeString(v, 128)).filter(Boolean))];
     base.blacklist = [...new Set((Array.isArray(raw.blacklist) ? raw.blacklist : []).map((v) => normalizeString(v, 128)).filter(Boolean))];
 

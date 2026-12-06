@@ -378,6 +378,11 @@ export const mountSettingsPanel = (container, panelCtx, controller) => {
             const r = await controller.importWeLocal();
             setStatus(`已导入 ${r.added} 项 WE 本地文件，重复 ${r.duplicates} 项`);
         })));
+        const includeWe = controller.getRuntimeState().state.includeWe !== false;
+        importRow.appendChild(btn(includeWe ? 'WE 库：已开启' : 'WE 库：已关闭', () => runAction(async () => {
+            await controller.setIncludeWe(!includeWe);
+            setStatus(!includeWe ? '已开启 Wallpaper Engine 壁纸库' : '已关闭 Wallpaper Engine 壁纸库（仅使用本地与着色器）');
+        }), includeWe ? 'default' : 'primary'));
         importRow.appendChild(btn('重新扫描', () => runAction(() => controller.refreshLibrary(true), '壁纸库已刷新')));
         importRow.appendChild(btn('清理失效引用', () => runAction(async () => {
             const r = await controller.pruneMissingLocal();

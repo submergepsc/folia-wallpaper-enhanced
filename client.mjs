@@ -327,6 +327,13 @@ export default function activate(folium) {
             if (res?.relinked) await refreshLibrary({ changed: true });
             return res;
         },
+        async setIncludeWe(enabled) {
+            const res = await folium.rpc.call('state.setIncludeWe', { enabled: enabled !== false });
+            if (res?.state) snapshot.state = res.state;
+            await refreshLibrary({ changed: true });
+            pickAndApply({ keepCurrent: true });
+            return res;
+        },
         async toggleFavorite(id) {
             const res = await folium.rpc.call('state.toggleFavorite', { id });
             if (res?.state) { snapshot.state = res.state; notify(); }

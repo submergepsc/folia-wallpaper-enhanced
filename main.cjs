@@ -158,13 +158,14 @@ module.exports = function activate(api) {
     };
 
     const buildSnapshot = async ({ refresh = false } = {}) => {
-        const [currentBase, we, custom, state] = await Promise.all([
+        const state = await libraryMgr.getState();
+        const includeWe = state.includeWe !== false;
+        const [currentBase, we, custom] = await Promise.all([
             ensureServer(),
-            refreshWe(refresh),
+            includeWe ? refreshWe(refresh) : Promise.resolve({ items: [], currentId: null }),
             refreshCustom(),
-            libraryMgr.getState(),
         ]);
-        const weRaw = we?.items || [];
+        const weRaw = includeWe ? (we?.items || []) : [];
         const candidates = [
             ...weRaw.map((it) => ({ raw: it, serialized: serializeWeItem(it, currentBase) })),
             ...custom.map((it) => ({ raw: it, serialized: serializeLocalItem(it, currentBase) })),
@@ -185,7 +186,7 @@ module.exports = function activate(api) {
                 missing: items.filter((item) => item.status === 'missing').length,
                 deduped: removedCount,
             },
-            desktopId: we?.currentId || null,
+            desktopId: includeWe ? (we?.currentId || null) : null,
             state,
         };
     };
@@ -197,6 +198,8 @@ module.exports = function activate(api) {
     api.rpc.handle('library.snapshot', async (options = {}) => buildSnapshot({ refresh: options?.refresh === true }));
 
     const getWeExternalPaths = async () => {
+        const state = await libraryMgr.getState();
+        if (state.includeWe === false) return new Set();
         const we = await refreshWe(false);
         const set = new Set();
         for (const it of we?.items || []) {
@@ -292,6 +295,7 @@ module.exports = function activate(api) {
         return result;
     });
 
+    api.rpc.handle('state.setIncludeWe', async (options = {}) => libraryMgr.setIncludeWe(options?.enabled));
     api.rpc.handle('state.toggleFavorite', async (options = {}) => libraryMgr.toggleFavorite(options?.id));
     api.rpc.handle('state.toggleBlacklist', async (options = {}) => libraryMgr.toggleBlacklist(options?.id));
     api.rpc.handle('state.addBlacklistBatch', async (options = {}) => libraryMgr.addBlacklistBatch(options?.ids));

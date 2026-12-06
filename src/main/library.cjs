@@ -23,6 +23,14 @@ const {
 const createLibraryManager = (store) => {
     const getState = () => store.getSnapshot();
 
+    const setIncludeWe = async (enabled) => {
+        const flag = enabled !== false;
+        const { state } = await store.update((draft) => {
+            draft.includeWe = flag;
+        });
+        return { includeWe: flag, state };
+    };
+
     const toggleFavorite = async (wallpaperId) => {
         const id = normalizeString(wallpaperId, 128);
         if (!id) throw new Error('无效的壁纸 ID');
@@ -405,6 +413,7 @@ const createLibraryManager = (store) => {
 
     return {
         getState,
+        setIncludeWe,
         toggleFavorite,
         toggleBlacklist,
         addBlacklistBatch,
