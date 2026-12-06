@@ -201,9 +201,11 @@ module.exports = function activate(api) {
     const getWeExternalPaths = async () => {
         const state = await libraryMgr.getState();
         if (state.includeWe === false) return new Set();
+        const hiddenSet = new Set(state.hiddenIds || []);
         const we = await refreshWe(false);
         const set = new Set();
         for (const it of we?.items || []) {
+            if (hiddenSet.has(it.id)) continue;
             if (typeof it?.absFile === 'string' && it.absFile) set.add(pathKey(it.absFile));
         }
         return set;
