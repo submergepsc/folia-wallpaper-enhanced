@@ -371,7 +371,7 @@ export const mountSettingsPanel = (container, panelCtx, controller) => {
         })));
         wrap.appendChild(importRow);
 
-        const watched = snap.state.watchedFolders || [];
+        const watched = controller.getRuntimeState().state.watchedFolders || [];
         if (watched.length > 0) {
             const wBox = el('div', 'display:flex;flex-direction:column;gap:4px;padding:6px 8px;border-radius:6px;background:rgba(99,102,241,0.1);');
             wBox.appendChild(el('div', 'font-size:11px;font-weight:600;', `热监听文件夹（${watched.length}）· 放入新图/视频自动入库`));
