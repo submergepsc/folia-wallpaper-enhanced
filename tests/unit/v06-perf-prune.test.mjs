@@ -4,11 +4,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { filterWallpapers, evaluateSmartCollection } from '../../src/shared/schema.mjs';
-import { createWallpaperScheduler } from '../../src/shared/scheduler.mjs';
+import { filterWallpapers, evaluateSmartCollection } from '../../mod/src/shared/schema.mjs';
+import { createWallpaperScheduler } from '../../mod/src/shared/scheduler.mjs';
 
 const require = createRequire(import.meta.url);
-const { createLocalFiles } = require('../../src/main/local-files.cjs');
+const { createLocalFiles } = require('../../mod/src/main/local-files.cjs');
 
 test('T-16: 10,000 synthetic wallpaper query/smart-collection and 100 scheduler switches stay well under 200ms', () => {
     const items = Array.from({ length: 10_000 }, (_, i) => ({

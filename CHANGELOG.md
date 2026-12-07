@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.1 (2026-12-07)
+
+- **模组目录隔离（`mod/`）**：将模组运行与合规文件（`mod.json`、`main.cjs`、`client.mjs`、`preview.jpg`、`LICENSE`、`THIRD_PARTY_NOTICES.txt`、`src/`、`vendor/`）迁入 `mod/` 子目录，与仓库根目录的开发、测试、脚本文档彻底隔离，避免非运行文件进入市场签名范围。
+- **异步文件状态检查**：`folder-watcher.cjs` 将同步 `existsSync` / `statSync` 替换为异步 `fs.promises.stat` 并增加并发去重。
+- **优先使用 Folium 对话框接口**：单文件重新定位（`pickReplacement`）优先调用 `api.dialog.pickFile`；多选与文件夹导入因 Folium 0.8.x 暂不支持多选/目录选择，仍保留 `dialog.showOpenDialog`。
+
 ## 0.7.0 (2026-12-06)
 
 - **独立宽屏壁纸画廊（`homeTabs`）**：在 Folia 首页导航新增整页「壁纸画廊」（设置面板亦提供「打开宽屏画廊」一键入口），支持宽屏网格浏览、星级（`★5`）与绑定（`♪ 已绑定`）角标、鼠标悬停视频静音预播，以及多选批量加入合集、批量打标签、批量拉黑。

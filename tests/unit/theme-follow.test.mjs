@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createThemeFollower, paletteFromPixels } from '../../src/client/theme-follow.mjs';
+import { createThemeFollower, paletteFromPixels } from '../../mod/src/client/theme-follow.mjs';
 
 const nextTask = () => new Promise(setImmediate);
 

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createWallpaperScheduler } from '../../src/shared/scheduler.mjs';
-import { songMatchKeys } from '../../src/shared/schema.mjs';
+import { createWallpaperScheduler } from '../../mod/src/shared/scheduler.mjs';
+import { songMatchKeys } from '../../mod/src/shared/schema.mjs';
 
 const makeItems = (n) => Array.from({ length: n }, (_, i) => ({
     id: `wp-${i + 1}`,

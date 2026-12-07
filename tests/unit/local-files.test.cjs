@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { collectFolder, createLocalFiles, safeResolveInside, mediaKind } = require('../../src/main/local-files.cjs');
+const { collectFolder, createLocalFiles, safeResolveInside, mediaKind } = require('../../mod/src/main/local-files.cjs');
 
 test('T-01: batch remember deduplicates identical files and persists across reload', async () => {
     const tmp = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'fwe-local-'));

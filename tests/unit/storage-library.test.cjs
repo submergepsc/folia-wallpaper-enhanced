@@ -5,8 +5,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { createStateStore } = require('../../src/main/storage.cjs');
-const { createLibraryManager } = require('../../src/main/library.cjs');
+const { createStateStore } = require('../../mod/src/main/storage.cjs');
+const { createLibraryManager } = require('../../mod/src/main/library.cjs');
 
 test('T-09: atomic JSON store persists collections/bindings and recovers from corrupted primary via .bak', async () => {
     const tmp = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'fwe-store-'));

@@ -24,7 +24,7 @@ const readDefaultProperties = async (dir) => Object.fromEntries(
  * Keeps WE scanning/isolation, local batch imports, unified library state, and
  * scoped loopback media serving cleanly separated.
  *
- * @param {import('../folia-major/mods/folium').FoliumMainApi} api
+ * @param {import('../../folia-major/mods/folium').FoliumMainApi} api
  */
 module.exports = function activate(api) {
     const store = createStateStore(api);
@@ -38,7 +38,7 @@ module.exports = function activate(api) {
         },
     });
     void libraryMgr.getState().then((st) => {
-        if (!disposed) folderWatcher.syncDirs(st.watchedFolders || []);
+        if (!disposed) return folderWatcher.syncDirs(st.watchedFolders || []);
     }).catch(() => {});
 
     let weLibrary = null;
@@ -222,7 +222,7 @@ module.exports = function activate(api) {
             await refreshCustom();
             if (options?.watch === true && result.folderPath) {
                 const { state } = await libraryMgr.addWatchedFolder(result.folderPath);
-                folderWatcher.syncDirs(state.watchedFolders || []);
+                await folderWatcher.syncDirs(state.watchedFolders || []);
             }
         }
         return result;
@@ -309,7 +309,7 @@ module.exports = function activate(api) {
     api.rpc.handle('state.setWallpaperMetaBatch', async (options = {}) => libraryMgr.setWallpaperMetaBatch(options?.ids, options?.patch));
     api.rpc.handle('state.removeWatchedFolder', async (options = {}) => {
         const res = await libraryMgr.removeWatchedFolder(options?.path);
-        folderWatcher.syncDirs(res.state.watchedFolders || []);
+        await folderWatcher.syncDirs(res.state.watchedFolders || []);
         return res;
     });
     api.rpc.handle('state.savePreset', async (options = {}) => libraryMgr.savePreset(options || {}));

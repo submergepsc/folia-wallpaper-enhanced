@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { evaluateSmartCollection, resolveTimelineCue, songMatchKeys } from '../../src/shared/schema.mjs';
-import { createWallpaperScheduler } from '../../src/shared/scheduler.mjs';
-import { BUILTIN_SHADERS } from '../../src/client/shader-renderer.mjs';
+import { evaluateSmartCollection, resolveTimelineCue, songMatchKeys } from '../../mod/src/shared/schema.mjs';
+import { createWallpaperScheduler } from '../../mod/src/shared/scheduler.mjs';
+import { BUILTIN_SHADERS } from '../../mod/src/client/shader-renderer.mjs';
 
 const require = createRequire(import.meta.url);
-const { buildExportPayload, mergeImportPayload, defaultState } = require('../../src/shared/schema.cjs');
+const { buildExportPayload, mergeImportPayload, defaultState } = require('../../mod/src/shared/schema.cjs');
 
 test('M3: smart collection filters by origin/kind/tags/query/favorites and integrates with scheduler', () => {
     const items = [

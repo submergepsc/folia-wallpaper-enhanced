@@ -4,13 +4,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { extractDominantHue, hueDistance } from '../../src/client/visual-profile.mjs';
-import { evaluateSmartCollection } from '../../src/shared/schema.mjs';
-import { createWallpaperScheduler } from '../../src/shared/scheduler.mjs';
+import { extractDominantHue, hueDistance } from '../../mod/src/client/visual-profile.mjs';
+import { evaluateSmartCollection } from '../../mod/src/shared/schema.mjs';
+import { createWallpaperScheduler } from '../../mod/src/shared/scheduler.mjs';
 
 const require = createRequire(import.meta.url);
-const { createLocalFiles } = require('../../src/main/local-files.cjs');
-const { createFolderWatcher } = require('../../src/main/folder-watcher.cjs');
+const { createLocalFiles } = require('../../mod/src/main/local-files.cjs');
+const { createFolderWatcher } = require('../../mod/src/main/folder-watcher.cjs');
 
 test('v0.5: dominant hue extraction and circular hueDistance work accurately', () => {
     const pureRed = new Uint8ClampedArray([255, 0, 0, 255, 250, 10, 5, 255]);
@@ -61,9 +61,9 @@ test('v0.5: folder watcher syncs authorized dirs and disposes cleanly with zero 
     try {
         const localFiles = createLocalFiles(null, { filesPath: path.join(tmp, 'local.json') });
         const watcher = createFolderWatcher({ localFiles, debounceMs: 50 });
-        assert.equal(watcher.watchDir(tmp), true);
+        assert.equal(await watcher.watchDir(tmp), true);
         assert.equal(watcher.activeCount(), 1);
-        watcher.syncDirs([]);
+        await watcher.syncDirs([]);
         assert.equal(watcher.activeCount(), 0);
         watcher.dispose();
         assert.equal(watcher.activeCount(), 0);

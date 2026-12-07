@@ -4,7 +4,8 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'mod.json'), 'utf8'));
+const MOD_DIR = path.join(ROOT, 'mod');
+const manifest = JSON.parse(fs.readFileSync(path.join(MOD_DIR, 'mod.json'), 'utf8'));
 if (typeof manifest.id !== 'string' || !/^[a-z0-9][a-z0-9-]+$/.test(manifest.id)) {
     throw new Error('Invalid mod ID');
 }
@@ -23,8 +24,6 @@ const INCLUDE = [
     'preview.jpg',
     'LICENSE',
     'THIRD_PARTY_NOTICES.txt',
-    'README.md',
-    'CHANGELOG.md',
     'src',
     'vendor',
 ];
@@ -48,7 +47,7 @@ const stamp = Date.now();
 try {
     fs.mkdirSync(staged);
     for (const entry of INCLUDE) {
-        fs.cpSync(path.join(ROOT, entry), path.join(staged, entry), { recursive: true });
+        fs.cpSync(path.join(MOD_DIR, entry), path.join(staged, entry), { recursive: true });
     }
     // Stamp relative ESM imports in deployed copy so Folia hot-reload bypasses Chromium's module cache.
     const stampMjs = (dir) => {

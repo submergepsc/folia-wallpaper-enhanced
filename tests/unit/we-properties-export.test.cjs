@@ -5,9 +5,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { parseWePropertiesObject, toWeApplyPayload } = require('../../src/main/we-properties.cjs');
-const { createStateStore } = require('../../src/main/storage.cjs');
-const { createLibraryManager } = require('../../src/main/library.cjs');
+const { parseWePropertiesObject, toWeApplyPayload } = require('../../mod/src/main/we-properties.cjs');
+const { createStateStore } = require('../../mod/src/main/storage.cjs');
+const { createLibraryManager } = require('../../mod/src/main/library.cjs');
 
 test('WE properties parser filters unsupported types, strips HTML, and preserves order', () => {
     const parsed = parseWePropertiesObject({

@@ -4,9 +4,9 @@ const test = require('node:test');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const { createLocalFiles } = require('../../src/main/local-files.cjs');
-const { createStateStore } = require('../../src/main/storage.cjs');
-const { startServer, startWebServer, startSceneServer } = require('../../src/main/we-engine-core.cjs');
+const { createLocalFiles } = require('../../mod/src/main/local-files.cjs');
+const { createStateStore } = require('../../mod/src/main/storage.cjs');
+const { startServer, startWebServer, startSceneServer } = require('../../mod/src/main/we-engine-core.cjs');
 
 async function temp(t) {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'fwe-lifecycle-'));

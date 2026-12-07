@@ -5,8 +5,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { dedupeLibraryCandidates } = require('../../src/main/dedupe.cjs');
-const { createLocalFiles } = require('../../src/main/local-files.cjs');
+const { dedupeLibraryCandidates } = require('../../mod/src/main/dedupe.cjs');
+const { createLocalFiles } = require('../../mod/src/main/local-files.cjs');
 
 test('dedupe removes exact path duplicates across WE and local while preserving user-rated item', async () => {
     const tmp = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'fwe-dedupe-'));
@@ -168,8 +168,8 @@ test('local-files recovers from corrupted primary via .bak and skips external WE
 });
 
 test('libraryManager prunes orphan local-* IDs and performs atomic batch tag & collection removal', async () => {
-    const { createStateStore } = require('../../src/main/storage.cjs');
-    const { createLibraryManager } = require('../../src/main/library.cjs');
+    const { createStateStore } = require('../../mod/src/main/storage.cjs');
+    const { createLibraryManager } = require('../../mod/src/main/library.cjs');
     const tmp = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'fwe-orphans-'));
     try {
         const store = createStateStore(null, { filePath: path.join(tmp, 'state.json') });

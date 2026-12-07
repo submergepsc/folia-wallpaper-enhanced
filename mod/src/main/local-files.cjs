@@ -382,6 +382,8 @@ const createLocalFiles = (api, { filesPath = null } = {}) => {
         };
     });
 
+    // Folia 0.8.x api.dialog only exposes single-file pickFile(); multiSelections
+    // and openDirectory still require Electron's dialog.showOpenDialog.
     const chooseFiles = async (spec) => {
         if (busy) throw new Error('已有文件选择窗口打开');
         busy = true;
@@ -458,13 +460,26 @@ const createLocalFiles = (api, { filesPath = null } = {}) => {
     const pickReplacement = async (id) => {
         const row = (await load()).find((entry) => entry.id === id);
         if (!row) return { relinked: false };
-        const files = await chooseFiles({
-            title: '重新定位壁纸文件',
-            properties: ['openFile'],
-            filters: mediaFilters(mediaKind(row.path) === 'video' ? 'video' : 'image'),
-        });
-        if (!files.length) return { canceled: true };
-        return { relinked: await relink(id, files[0]) };
+        const filters = mediaFilters(mediaKind(row.path) === 'video' ? 'video' : 'image');
+        let file = null;
+        if (typeof api?.dialog?.pickFile === 'function') {
+            if (busy) throw new Error('已有文件选择窗口打开');
+            busy = true;
+            try {
+                file = await api.dialog.pickFile({ filters });
+            } finally {
+                busy = false;
+            }
+        } else {
+            const files = await chooseFiles({
+                title: '重新定位壁纸文件',
+                properties: ['openFile'],
+                filters,
+            });
+            file = files[0] || null;
+        }
+        if (!file) return { canceled: true };
+        return { relinked: await relink(id, file) };
     };
 
     const remove = (id) => updateRows((stored) => {

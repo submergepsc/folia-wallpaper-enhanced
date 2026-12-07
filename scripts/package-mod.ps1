@@ -4,13 +4,16 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
 $projectRoot = Split-Path -Parent $PSScriptRoot
+$modRoot = Join-Path $projectRoot 'mod'
 if (-not $OutputDirectory) {
     $OutputDirectory = Join-Path $projectRoot 'dist'
 }
 $outputPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
 
-$manifest = Get-Content -LiteralPath (Join-Path $projectRoot 'mod.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+$manifest = Get-Content -LiteralPath (Join-Path $modRoot 'mod.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 $package = Get-Content -LiteralPath (Join-Path $projectRoot 'package.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 if ($manifest.id -notmatch '^[a-z0-9][a-z0-9-]+$' -or
     $manifest.version -notmatch '^\d+\.\d+\.\d+$' -or
@@ -25,14 +28,12 @@ $entryPaths = @(
     $manifest.preview
     'LICENSE'
     'THIRD_PARTY_NOTICES.txt'
-    'README.md'
-    'CHANGELOG.md'
     'vendor/LICENSE-webwallgl.txt'
     'vendor/webwallgl.global.min.js'
 )
-foreach ($file in Get-ChildItem -LiteralPath (Join-Path $projectRoot 'src') -Recurse -File) {
+foreach ($file in Get-ChildItem -LiteralPath (Join-Path $modRoot 'src') -Recurse -File) {
     if ($file.Extension -in '.cjs', '.mjs') {
-        $entryPaths += [IO.Path]::GetRelativePath($projectRoot, $file.FullName).Replace('\', '/')
+        $entryPaths += $file.FullName.Substring($modRoot.Length + 1).Replace('\', '/')
     }
 }
 
@@ -43,7 +44,7 @@ try {
     $archive = [IO.Compression.ZipFile]::Open($temporaryZip, [IO.Compression.ZipArchiveMode]::Create)
     try {
         foreach ($entry in $entryPaths) {
-            $file = Get-Item -LiteralPath (Join-Path $projectRoot $entry)
+            $file = Get-Item -LiteralPath (Join-Path $modRoot $entry)
             [IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
                 $archive, $file.FullName, $entry, [IO.Compression.CompressionLevel]::Optimal
             ) | Out-Null
@@ -51,7 +52,7 @@ try {
     } finally {
         $archive.Dispose()
     }
-    [IO.File]::Move($temporaryZip, $zipPath, $true)
+    Move-Item -LiteralPath $temporaryZip -Destination $zipPath -Force
 } finally {
     if (Test-Path -LiteralPath $temporaryZip -PathType Leaf) {
         Remove-Item -LiteralPath $temporaryZip

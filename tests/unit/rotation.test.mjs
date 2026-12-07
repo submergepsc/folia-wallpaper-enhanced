@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createWallpaperRotation, durationMs, trackIdentity } from '../../src/client/rotation.mjs';
+import { createWallpaperRotation, durationMs, trackIdentity } from '../../mod/src/client/rotation.mjs';
 
 const fakeVideo = () => {
     const listeners = new Map();

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { computeVideoTargetTime, shouldSeekVideo, isChorusAtPosition } from '../../src/client/video-sync.mjs';
+import { computeVideoTargetTime, shouldSeekVideo, isChorusAtPosition } from '../../mod/src/client/video-sync.mjs';
 
 test('T-08: computeVideoTargetTime handles positive/negative offsets and loop wrap', () => {
     assert.equal(computeVideoTargetTime({ songPosition: 10, offsetSec: 2, videoDuration: 30, loop: true }), 12);

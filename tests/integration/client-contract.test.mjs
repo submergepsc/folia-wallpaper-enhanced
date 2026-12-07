@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import activate from '../../client.mjs';
-import { createRendererHost } from '../../src/client/renderer-host.mjs';
+import activate from '../../mod/client.mjs';
+import { createRendererHost } from '../../mod/src/client/renderer-host.mjs';
 
 class Element {
     constructor(tag = 'div') {

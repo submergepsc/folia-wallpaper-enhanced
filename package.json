@@ -1,12 +1,12 @@
 {
   "name": "folia-wallpaper-enhanced",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "private": true,
   "description": "Advanced unified wallpaper background mod for Folia 0.8+",
   "license": "MIT",
   "scripts": {
     "test": "node --test tests/unit/*.test.* tests/integration/*.test.*",
-    "check": "node --preserve-symlinks-main ../folia-major/dev/folium/check.mjs .",
+    "check": "node --preserve-symlinks-main ../folia-major/dev/folium/check.mjs ./mod",
     "build": "pwsh -NoLogo -NoProfile -NonInteractive -File scripts/package-mod.ps1",
     "deploy": "node scripts/deploy-local.mjs"
   }

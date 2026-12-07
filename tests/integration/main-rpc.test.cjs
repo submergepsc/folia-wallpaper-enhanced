@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const activate = require('../../main.cjs');
+const activate = require('../../mod/main.cjs');
 
 test('T-12: main.cjs activates, serves RPCs, and disposes cleanly across reload cycles', async () => {
     const tmp = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'fwe-rpc-'));

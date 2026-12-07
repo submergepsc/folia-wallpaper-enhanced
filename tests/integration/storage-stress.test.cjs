@@ -5,9 +5,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { createStateStore } = require('../../src/main/storage.cjs');
-const { createLibraryManager } = require('../../src/main/library.cjs');
-const { createLocalFiles } = require('../../src/main/local-files.cjs');
+const { createStateStore } = require('../../mod/src/main/storage.cjs');
+const { createLibraryManager } = require('../../mod/src/main/library.cjs');
+const { createLocalFiles } = require('../../mod/src/main/local-files.cjs');
 
 test('storage stress: 25 concurrent state + local-file mutations preserve hue, revision monotonicity, and .bak recovery', async () => {
     const tmp = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'fwe-stress-'));

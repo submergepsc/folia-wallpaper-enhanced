@@ -11,6 +11,7 @@ const { collectFolder, mediaKind, pathKey } = require('./local-files.cjs');
  */
 const createFolderWatcher = ({ localFiles, onImported = () => {}, debounceMs = 600 } = {}) => {
     const watchers = new Map(); // normalizedPath -> { watcher, dir, timer }
+    const pending = new Set(); // normalizedPath currently awaiting fs.promises.stat
     let disposed = false;
 
     const triggerScan = (dir, key) => {
@@ -30,13 +31,16 @@ const createFolderWatcher = ({ localFiles, onImported = () => {}, debounceMs = 6
         }, debounceMs);
     };
 
-    const watchDir = (dir) => {
+    const watchDir = async (dir) => {
         if (disposed || typeof dir !== 'string' || !path.isAbsolute(dir)) return false;
         const resolved = path.resolve(dir);
         const key = pathKey(resolved);
-        if (watchers.has(key)) return true;
+        if (watchers.has(key) || pending.has(key)) return true;
+        pending.add(key);
         try {
-            if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) return false;
+            const stat = await fs.promises.stat(resolved);
+            if (disposed || !stat.isDirectory()) return false;
+            if (watchers.has(key)) return true;
             const watcher = fs.watch(resolved, { persistent: false }, (_eventType, filename) => {
                 if (!filename || mediaKind(String(filename)) || !path.extname(String(filename))) {
                     triggerScan(resolved, key);
@@ -49,6 +53,8 @@ const createFolderWatcher = ({ localFiles, onImported = () => {}, debounceMs = 6
             return true;
         } catch {
             return false;
+        } finally {
+            pending.delete(key);
         }
     };
 
@@ -62,21 +68,24 @@ const createFolderWatcher = ({ localFiles, onImported = () => {}, debounceMs = 6
         try { entry.watcher.close(); } catch {}
     };
 
-    const syncDirs = (dirs = []) => {
+    const syncDirs = async (dirs = []) => {
         const desired = new Set();
+        const tasks = [];
         for (const d of Array.isArray(dirs) ? dirs : []) {
             if (typeof d === 'string' && path.isAbsolute(d)) {
                 desired.add(pathKey(d));
-                watchDir(d);
+                tasks.push(watchDir(d));
             }
         }
         for (const [key, entry] of [...watchers.entries()]) {
             if (!desired.has(key)) unwatchDir(entry.dir);
         }
+        await Promise.all(tasks);
     };
 
     const dispose = () => {
         disposed = true;
+        pending.clear();
         for (const entry of watchers.values()) {
             if (entry.timer) clearTimeout(entry.timer);
             try { entry.watcher.close(); } catch {}

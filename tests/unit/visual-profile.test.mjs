@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { averageLuminanceFromRgba, recommendedAutoDim, nightModeDimOffset } from '../../src/client/visual-profile.mjs';
+import { averageLuminanceFromRgba, recommendedAutoDim, nightModeDimOffset } from '../../mod/src/client/visual-profile.mjs';
 
 test('averageLuminanceFromRgba computes perceived brightness accurately', () => {
     const black = new Uint8ClampedArray([0, 0, 0, 255, 0, 0, 0, 255]);
