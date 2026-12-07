@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.2 (2026-12-07)
+
+- **修复被隐藏 WE / 内置壁纸无恢复入口**：在「壁纸画廊」（顶部操作栏与空列表提示区）及设置面板工具栏补齐条件显示的「恢复隐藏 (N)」按钮，一键恢复因批量移除而被写入 `hiddenIds` 的 Wallpaper Engine 与内置着色器壁纸。
+
 ## 0.7.1 (2026-12-07)
 
 - **模组目录隔离（`mod/`）**：将模组运行与合规文件（`mod.json`、`main.cjs`、`client.mjs`、`preview.jpg`、`LICENSE`、`THIRD_PARTY_NOTICES.txt`、`src/`、`vendor/`）迁入 `mod/` 子目录，与仓库根目录的开发、测试、脚本文档彻底隔离，避免非运行文件进入市场签名范围。
