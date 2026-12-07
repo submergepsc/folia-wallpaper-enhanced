@@ -168,11 +168,18 @@ export const mountGalleryView = (container, controller) => {
             const r = await controller.pickLocal({ folder: true, watch: true });
             if (!r?.canceled) statusMessage = formatImportSummary('已导入并监听', r);
         })));
+        const hiddenCount = Array.isArray(snap.state.hiddenIds) ? snap.state.hiddenIds.length : 0;
         const includeWe = snap.state.includeWe !== false;
         topActions.appendChild(btn(includeWe ? 'WE库: 开' : 'WE库: 关', () => runAction(async () => {
             await controller.setIncludeWe(!includeWe);
             statusMessage = !includeWe ? '已开启 Wallpaper Engine 壁纸库' : '已关闭 Wallpaper Engine 壁纸库（仅使用本地与着色器）';
         }), includeWe ? 'default' : 'primary'));
+        if (hiddenCount > 0) {
+            topActions.appendChild(btn(`恢复隐藏 (${hiddenCount})`, () => runAction(async () => {
+                const r = await controller.clearHiddenWallpapers();
+                statusMessage = `已恢复 ${r?.restored || hiddenCount} 项被隐藏的壁纸`;
+            }), 'primary'));
+        }
         topActions.appendChild(btn('重新扫描', () => runAction(() => controller.refreshLibrary(true), '壁纸库已刷新')));
         topActions.appendChild(btn('清理失效', () => runAction(async () => {
             const r = await controller.pruneMissingLocal();
@@ -441,7 +448,17 @@ export const mountGalleryView = (container, controller) => {
 
             if (!filtered.length) {
                 pagerBar.style.display = 'none';
-                gridWrap.appendChild(el('div', 'grid-column:1/-1;padding:32px;text-align:center;opacity:0.65;', '当前筛选条件下没有匹配的壁纸'));
+                const emptyBox = el('div', 'grid-column:1/-1;padding:32px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:10px;');
+                emptyBox.appendChild(el('div', 'opacity:0.65;', hiddenCount > 0
+                    ? `当前筛选条件下没有匹配的壁纸（另有 ${hiddenCount} 项 WE/内置壁纸被隐藏）`
+                    : '当前筛选条件下没有匹配的壁纸'));
+                if (hiddenCount > 0) {
+                    emptyBox.appendChild(btn(`恢复全部隐藏壁纸 (${hiddenCount})`, () => runAction(async () => {
+                        const r = await controller.clearHiddenWallpapers();
+                        statusMessage = `已恢复 ${r?.restored || hiddenCount} 项被隐藏的壁纸`;
+                    }), 'primary'));
+                }
+                gridWrap.appendChild(emptyBox);
                 return;
             }
 
