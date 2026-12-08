@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import activate from '../../mod/client.mjs';
 import { createRendererHost } from '../../mod/src/client/renderer-host.mjs';
+import { getCachedVideoThumb, requestVideoThumb } from '../../mod/src/client/video-thumb.mjs';
 
 class Element {
     constructor(tag = 'div') {
@@ -53,7 +54,7 @@ function findElement(root, matches) {
     return null;
 }
 
-test('Folium 1.10 registers, loads a wallpaper, writes settings and unregisters', async (t) => {
+test('Folium 1.10 registers, saves background settings and gallery rows, and unregisters', async (t) => {
     const doc = globalThis.document;
     const raf = globalThis.requestAnimationFrame;
     globalThis.document = { createElement: (tag) => new Element(tag) };
@@ -65,6 +66,7 @@ test('Folium 1.10 registers, loads a wallpaper, writes settings and unregisters'
 
     const container = new Element();
     const panel = new Element();
+    const gallery = new Element();
     const wallpaper = { id: 'picture', title: 'Sample', origin: 'local', kind: 'image', fileUrl: 'test-image' };
     const definitions = [];
     const removed = [];
@@ -73,10 +75,26 @@ test('Folium 1.10 registers, loads a wallpaper, writes settings and unregisters'
         return { id: `folia-wallpaper-enhanced:${def.id}`, unregister: () => removed.push(def.id) };
     };
     const calls = [];
+    const rowsKey = 'fwe-gallery-rows';
+    const storage = new Map([[rowsKey, 4]]);
+    let finishInitialRowsRead;
     const folium = {
         env: { context: 'main' },
-        registries: { backgrounds: { register }, commands: { register } },
+        registries: { backgrounds: { register }, commands: { register }, homeTabs: { register } },
         log: { warn: (message) => assert.fail(message) },
+        storage: {
+            async get(key) {
+                assert.equal(key, rowsKey);
+                if (!finishInitialRowsRead) {
+                    return new Promise((resolve) => { finishInitialRowsRead = resolve; });
+                }
+                return storage.get(key);
+            },
+            async set(key, value) {
+                assert.equal(key, rowsKey);
+                storage.set(key, value);
+            },
+        },
         rpc: {
             async call(name) {
                 calls.push(name);
@@ -133,11 +151,89 @@ test('Folium 1.10 registers, loads a wallpaper, writes settings and unregisters'
     strategy.listeners.get('change')();
     assert.equal(settings.strategy, 'sequential');
 
+    const galleryTab = definitions.find((definition) => definition.id === 'gallery');
+    const rowsControl = () => findElement(gallery, (node) =>
+        node.tag === 'select' && node.children.map((option) => option.value).join(',') === '4,6,8,10');
+    const selectedRows = () => rowsControl().children.find((option) => option.selected).value;
+    const unmountGallery = galleryTab.mount(gallery);
+    assert.equal(selectedRows(), '6');
+    const rows = rowsControl();
+    rows.value = '10';
+    await rows.listeners.get('change')();
+    finishInitialRowsRead(4);
+    await new Promise(setImmediate);
+    assert.equal(storage.get(rowsKey), 10);
+    assert.equal(selectedRows(), '10');
+    unmountGallery();
+
+    const unmountRestoredGallery = galleryTab.mount(gallery);
+    await new Promise(setImmediate);
+    assert.equal(selectedRows(), '10');
+    unmountRestoredGallery();
+
     unmountPanel();
     unmount();
     stop();
     assert.equal(container.children.length, 0);
-    assert.deepEqual(removed, definitions.map((def) => def.id));
+    assert.deepEqual(removed.sort(), definitions.map((def) => def.id).sort());
+});
+
+test('video thumbnails share captures and use a bounded cache without IndexedDB', async (t) => {
+    const doc = globalThis.document;
+    const databaseDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
+    let databaseOpens = 0;
+    Object.defineProperty(globalThis, 'indexedDB', {
+        configurable: true,
+        value: {
+            open() {
+                databaseOpens += 1;
+                throw new Error('The thumbnail cache must stay in memory');
+            },
+        },
+    });
+    t.after(() => {
+        globalThis.document = doc;
+        if (databaseDescriptor) Object.defineProperty(globalThis, 'indexedDB', databaseDescriptor);
+        else delete globalThis.indexedDB;
+    });
+
+    const thumbnail = 'data:image/jpeg;base64,fixture';
+    let videosCreated = 0;
+    globalThis.document = {
+        createElement(tag) {
+            if (tag === 'canvas') {
+                return {
+                    getContext: () => ({ clearRect() {}, drawImage() {} }),
+                    toDataURL: () => thumbnail,
+                };
+            }
+            assert.equal(tag, 'video');
+            videosCreated += 1;
+            return {
+                videoWidth: 320,
+                videoHeight: 180,
+                load() {
+                    if (this.src) queueMicrotask(() => this.onloadeddata?.());
+                },
+                pause() {},
+                removeAttribute() { this.src = ''; },
+            };
+        },
+    };
+
+    const url = (index) => `https://example.invalid/video-${index}.mp4`;
+    const initial = await Promise.all([requestVideoThumb(url(0)), requestVideoThumb(url(0))]);
+    assert.deepEqual(initial, [thumbnail, thumbnail]);
+    assert.equal(videosCreated, 1);
+    assert.equal(await requestVideoThumb(url(0)), thumbnail);
+    assert.equal(videosCreated, 1);
+
+    for (let index = 1; index <= 120; index += 1) {
+        assert.equal(await requestVideoThumb(url(index)), thumbnail);
+    }
+    assert.equal(getCachedVideoThumb(url(0)), null);
+    assert.equal(getCachedVideoThumb(url(1)), thumbnail);
+    assert.equal(databaseOpens, 0);
 });
 
 test('a Scene runtime error releases its frame and shows the poster', async (t) => {

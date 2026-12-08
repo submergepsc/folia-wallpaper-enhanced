@@ -935,7 +935,7 @@ export default function activate(folium) {
             if (!snapshot.items.length) {
                 void refreshLibrary().catch(reportLibraryError);
             }
-            return mountGalleryView(container, controller);
+            return mountGalleryView(container, controller, folium);
         },
     });
 

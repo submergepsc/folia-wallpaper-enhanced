@@ -32,13 +32,15 @@ const btn = (label, onClick, variant = 'default') => {
 
 const INPUT_STYLE = 'padding:4px 9px;border-radius:6px;border:1px solid color-mix(in srgb,currentColor 20%,transparent);background:color-mix(in srgb,currentColor 6%,transparent);color:inherit;font-size:12px;';
 const SELECT_STYLE = 'padding:4px 7px;border-radius:6px;border:1px solid color-mix(in srgb,currentColor 20%,transparent);background:color-mix(in srgb,currentColor 6%,transparent);color:inherit;font-size:12px;';
+const ROW_CHOICES = [4, 6, 8, 10];
+const ROWS_STORAGE_KEY = 'fwe-gallery-rows';
 
 /**
  * Full-page widescreen wallpaper gallery mounted into a Folia homeTab.
  * Supports light/dark adaptive styling, hover muted video preview, rating/binding badges,
  * and multi-select batch operations (add to collection, batch tag, batch blacklist).
  */
-export const mountGalleryView = (container, controller) => {
+export const mountGalleryView = (container, controller, { storage, log }) => {
     let disposed = false;
     let query = '';
     let sourceFilter = 'all';
@@ -54,14 +56,8 @@ export const mountGalleryView = (container, controller) => {
     let currentPage = 0;
     const GRID_MIN_COL = 210;
     const GRID_GAP = 10;
-    const ROW_CHOICES = [4, 6, 8, 10];
-    let rowsPerPage = (() => {
-        try {
-            const saved = Number(localStorage.getItem('fwe-gallery-rows'));
-            if (ROW_CHOICES.includes(saved)) return saved;
-        } catch {}
-        return 6;
-    })();
+    let rowsPerPage = 6;
+    let rowsChanged = false;
     let gridCols = 7;
     let resizeObserver = null;
     let statusMessage = '';
@@ -628,13 +624,19 @@ export const mountGalleryView = (container, controller) => {
                 if (r === rowsPerPage) o.selected = true;
                 rowsSel.appendChild(o);
             }
-            rowsSel.addEventListener('change', () => {
-                const nextRows = Number(rowsSel.value) || 6;
+            rowsSel.addEventListener('change', async () => {
+                const nextRows = Number(rowsSel.value);
+                if (!ROW_CHOICES.includes(nextRows)) return;
+                rowsChanged = true;
                 rowsPerPage = nextRows;
-                try { localStorage.setItem('fwe-gallery-rows', String(nextRows)); } catch {}
                 currentPage = 0;
                 scrollArea.scrollTop = 0;
                 drawGrid();
+                try {
+                    await storage.set(ROWS_STORAGE_KEY, nextRows);
+                } catch (error) {
+                    log.warn('Could not save gallery rows per page', error?.message || String(error));
+                }
             });
             pagerBar.appendChild(rowsSel);
 
@@ -694,6 +696,13 @@ export const mountGalleryView = (container, controller) => {
         if (sig !== lastRenderSig) render();
     });
     render();
+    void storage.get(ROWS_STORAGE_KEY).then((saved) => {
+        if (disposed || rowsChanged || !ROW_CHOICES.includes(saved) || saved === rowsPerPage) return;
+        rowsPerPage = saved;
+        render();
+    }).catch((error) => {
+        log.warn('Could not restore gallery rows per page', error?.message || String(error));
+    });
 
     return () => {
         disposed = true;

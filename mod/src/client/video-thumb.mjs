@@ -1,8 +1,7 @@
 /**
- * Lightweight, cancellable, IndexedDB + memory cached video frame thumbnailer.
+ * Lightweight, cancellable video frame thumbnailer with a bounded in-memory cache.
  * Captures a single 240x135 cover-cropped JPEG frame from local/WE video URLs,
- * caches it persistently in IndexedDB (survives Folia restarts), and immediately
- * releases the <video> element to keep CPU/GPU/RAM usage minimal.
+ * and immediately releases the <video> element to keep CPU/GPU/RAM usage minimal.
  */
 
 const MAX_MEM_CACHE = 120;
@@ -12,18 +11,13 @@ const THUMB_H = 135;
 const CAPTURE_TIMEOUT_MS = 5000;
 const JOB_YIELD_MS = 60;
 
-const IDB_NAME = 'fwe-thumb-cache-v1';
-const IDB_STORE = 'thumbs';
-
 export const CORS_FALLBACK = '__CORS_FALLBACK__';
 
 const thumbCache = new Map();
-const failedUrls = new Set();
 const inflight = new Map();
 const queue = [];
 let activeCount = 0;
 let sharedCanvas = null;
-let idbPromise = null;
 
 /**
  * Loopback ports and capability prefixes change when the media server restarts.
@@ -41,55 +35,6 @@ const stableCacheKey = (url) => {
     }
 };
 
-const openIdb = () => {
-    if (idbPromise) return idbPromise;
-    if (typeof indexedDB === 'undefined') {
-        idbPromise = Promise.resolve(null);
-        return idbPromise;
-    }
-    idbPromise = new Promise((resolve) => {
-        try {
-            const req = indexedDB.open(IDB_NAME, 1);
-            req.onupgradeneeded = () => {
-                const db = req.result;
-                if (!db.objectStoreNames.contains(IDB_STORE)) {
-                    db.createObjectStore(IDB_STORE);
-                }
-            };
-            req.onsuccess = () => resolve(req.result);
-            req.onerror = () => resolve(null);
-        } catch {
-            resolve(null);
-        }
-    });
-    return idbPromise;
-};
-
-const readIdb = async (key) => {
-    const db = await openIdb();
-    if (!db) return null;
-    return new Promise((resolve) => {
-        try {
-            const tx = db.transaction(IDB_STORE, 'readonly');
-            const req = tx.objectStore(IDB_STORE).get(key);
-            req.onsuccess = () => resolve(typeof req.result === 'string' ? req.result : null);
-            req.onerror = () => resolve(null);
-        } catch {
-            resolve(null);
-        }
-    });
-};
-
-const writeIdb = async (key, dataUrl) => {
-    if (!dataUrl || dataUrl === CORS_FALLBACK) return;
-    const db = await openIdb();
-    if (!db) return;
-    try {
-        const tx = db.transaction(IDB_STORE, 'readwrite');
-        tx.objectStore(IDB_STORE).put(dataUrl, key);
-    } catch {}
-};
-
 const getCanvas = () => {
     if (!sharedCanvas && typeof document !== 'undefined') {
         sharedCanvas = document.createElement('canvas');
@@ -99,22 +44,24 @@ const getCanvas = () => {
     return sharedCanvas;
 };
 
-const rememberThumb = (key, dataUrl) => {
-    if (thumbCache.size >= MAX_MEM_CACHE) {
-        const oldestKey = thumbCache.keys().next().value;
-        if (oldestKey !== undefined) thumbCache.delete(oldestKey);
+const rememberThumb = (key, result) => {
+    thumbCache.set(key, result);
+    if (thumbCache.size > MAX_MEM_CACHE) {
+        thumbCache.delete(thumbCache.keys().next().value);
     }
-    thumbCache.set(key, dataUrl);
+};
+
+const getCachedResult = (key) => {
+    const result = thumbCache.get(key);
+    if (result === undefined) return undefined;
+    thumbCache.delete(key);
+    thumbCache.set(key, result);
+    return result;
 };
 
 export const getCachedVideoThumb = (url) => {
     if (!url) return null;
-    const key = stableCacheKey(url);
-    const hit = thumbCache.get(key);
-    if (!hit) return null;
-    thumbCache.delete(key);
-    thumbCache.set(key, hit);
-    return hit;
+    return getCachedResult(stableCacheKey(url)) ?? null;
 };
 
 const drawCoverFrame = (video) => {
@@ -228,18 +175,10 @@ const pumpQueue = () => {
         }
         activeCount += 1;
         captureSingleFrame(job.url)
-            .then((res) => {
-                if (res) {
-                    rememberThumb(job.key, res);
-                    void writeIdb(job.key, res);
-                } else {
-                    failedUrls.add(job.key);
-                }
-                job.resolve(res);
-            })
-            .catch(() => {
-                failedUrls.add(job.key);
-                job.resolve(null);
+            .catch(() => null)
+            .then((result) => {
+                rememberThumb(job.key, result);
+                job.resolve(result);
             })
             .finally(() => {
                 activeCount -= 1;
@@ -267,16 +206,8 @@ const purgeCancelledJobs = () => {
 export const requestVideoThumb = async (url, isCancelled = null) => {
     if (!url) return null;
     const key = stableCacheKey(url);
-    const cached = thumbCache.get(key);
-    if (cached) return cached;
-    if (failedUrls.has(key)) return null;
-
-    // Check persistent IndexedDB cache before spawning a <video> decoder
-    const persisted = await readIdb(key);
-    if (persisted) {
-        rememberThumb(key, persisted);
-        return persisted;
-    }
+    const cached = getCachedResult(key);
+    if (cached !== undefined) return cached;
     if (isCancelled?.()) return null;
 
     const existing = inflight.get(key);
@@ -284,9 +215,9 @@ export const requestVideoThumb = async (url, isCancelled = null) => {
 
     const promise = new Promise((resolve) => {
         queue.push({ key, url, resolve, isCancelled });
-        pumpQueue();
     });
     inflight.set(key, promise);
+    pumpQueue();
     return promise;
 };
 
@@ -343,13 +274,11 @@ export const createVideoThumbLoader = (scrollRoot = null) => {
 
     const attach = (thumbEl, fileUrl, placeholderEl = null) => {
         if (!fileUrl || cancelled) return;
-        const cached = getCachedVideoThumb(fileUrl);
-        if (cached) {
+        const cached = getCachedResult(stableCacheKey(fileUrl));
+        if (cached !== undefined) {
             applyThumbResult(thumbEl, fileUrl, placeholderEl, cached);
             return;
         }
-        const key = stableCacheKey(fileUrl);
-        if (failedUrls.has(key)) return;
 
         const run = () => {
             if (cancelled || !thumbEl.isConnected) return;
