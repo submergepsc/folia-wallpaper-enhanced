@@ -70,13 +70,18 @@ test('Presets, WE property overrides, and portable config export/import round-tr
 
 test('WE properties parser skips HTML blobs used as property keys', () => {
     const htmlKey = 'imgsrcfilecusersasusdesktope782abe5bda94gifwidth100height100';
+    const longKey = 'enable_background_animation_on_startup';
     const parsed = parseWePropertiesObject({
         [htmlKey]: { type: 'bool', text: '<img src="http://example.com/x.gif">', value: true, order: 1 },
         speed: { type: 'slider', text: '<b>Speed</b>', value: 1, min: 0, max: 2, order: 2 },
         long_key_without_text: { type: 'bool', text: '', value: true, order: 3 },
+        [longKey]: { type: 'bool', text: '', value: true, order: 4 },
+        '<b>Custom</b>': { type: 'bool', text: '', value: true, order: 5 },
     });
 
     assert.equal(parsed.some((p) => p.key === htmlKey), false);
     assert.equal(parsed.some((p) => p.key === 'speed'), true);
     assert.equal(parsed.some((p) => p.key === 'long_key_without_text'), true);
+    assert.equal(parsed.some((p) => p.key === longKey), true);
+    assert.equal(parsed.find((p) => p.key === '<b>Custom</b>')?.label, 'Custom');
 });

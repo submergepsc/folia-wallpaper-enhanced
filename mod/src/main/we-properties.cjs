@@ -19,13 +19,11 @@ const parseWePropertiesObject = (rawProps) => {
         if (!isObject(def)) continue;
         const type = normalizeString(def.type, 24).toLowerCase();
         if (!SUPPORTED_TYPES.has(type)) continue;
-        const text = stripHtml(def.text || '');
-        // Some authors use HTML blobs (image/link markup) as property keys; after
-        // stripping the markup the label is empty and the key is a 50+ character
-        // noise string. They are not user-editable controls, so skip them instead
-        // of rendering a nonsense row.
-        if (!text && key.length > 32) continue;
-        const label = text || key;
+        const rawText = String(def.text || '');
+        const text = stripHtml(rawText);
+        // Skip markup-only descriptions with long generated keys, but keep unlabeled controls.
+        if (!text && key.length > 32 && /<[^>]+>/.test(rawText)) continue;
+        const label = text || stripHtml(key) || key;
         const order = clampNumber(def.order, 9999, -10000, 100000);
 
         if (type === 'bool') {
