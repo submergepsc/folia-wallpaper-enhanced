@@ -158,7 +158,7 @@ export const mountGalleryView = (container, controller, { storage, log }) => {
             return `${prefix}：${parts.join('，')}`;
         };
 
-        const topActions = el('div', 'display:flex;gap:5px;flex-wrap:wrap;');
+        const topActions = el('div', 'display:flex;gap:5px;flex-wrap:wrap;min-width:0;max-width:100%;');
         topActions.appendChild(btn('导入图片/视频', () => runAction(async () => {
             const r = await controller.pickLocal({ folder: false });
             if (!r?.canceled) statusMessage = formatImportSummary('导入完成', r);
@@ -193,6 +193,7 @@ export const mountGalleryView = (container, controller, { storage, log }) => {
         })));
         header.appendChild(topActions);
         topSticky.appendChild(header);
+        controls.importForm(topSticky);
 
         // Row 2: compact filter bar + inline top pagination
         const filterBar = el('div', 'display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:5px 8px;border-radius:8px;background:color-mix(in srgb,currentColor 4.5%,transparent);border:1px solid color-mix(in srgb,currentColor 11%,transparent);');

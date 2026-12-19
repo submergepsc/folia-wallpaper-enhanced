@@ -39,8 +39,11 @@ export function createRemoteControls({ el, btn, controller, runAction, report, r
             preview = null;
             render();
         }));
+    }
+
+    function importForm(row) {
         if (!importing) return;
-        const form = el('div', rowStyle + 'flex-basis:100%;');
+        const form = el('div', rowStyle + 'width:100%;max-width:100%;min-width:0;box-sizing:border-box;');
         row.appendChild(form);
         if (preview) {
             form.appendChild(el('span', 'overflow-wrap:anywhere;', `${preview.name} · 动态 ${preview.videoCount} · 纯图片 ${preview.imageOnlyCount} · ${preview.mediaOrigin}`));
@@ -59,7 +62,7 @@ export function createRemoteControls({ el, btn, controller, runAction, report, r
             const picked = await remote('pickProject');
             if (!picked.canceled) preview = picked.preview;
         })));
-        const input = el('input', fieldStyle + 'min-width:180px;flex:1;');
+        const input = el('input', fieldStyle + 'min-width:min(120px,100%);max-width:100%;box-sizing:border-box;flex:1 1 180px;');
         input.type = 'url';
         input.placeholder = 'HTTPS 站点或目录 URL';
         input.value = url;
@@ -103,7 +106,7 @@ export function createRemoteControls({ el, btn, controller, runAction, report, r
             body.appendChild(btn('恢复内置 R2 源', () => runAction(() => remote('restoreDefault'))));
         }
     }
-    return { actions, sources };
+    return { actions, importForm, sources };
 }
 
 export const kindLabel = (item, labels) => item.origin === 'remote'

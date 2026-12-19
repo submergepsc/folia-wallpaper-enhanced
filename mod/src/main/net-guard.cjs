@@ -16,6 +16,12 @@ for (const [base, bits] of [['2001::', 23], ['2001:db8::', 32], ['2002::', 16]])
     blocked.addSubnet(base, bits, 'ipv6');
 }
 
+// Mihomo may resolve a validated domain to RFC 2544 space. Keep literals blocked
+// and pass the original hostname to Chromium/Node so the proxy can route it.
+const fakeIpProxy = new BlockList();
+fakeIpProxy.addSubnet('198.18.0.0', 15);
+const isFakeIpProxyAddress = (ip) => isIP(ip) === 4 && fakeIpProxy.check(ip);
+
 const loopback = (host) => host === '::1' || (isIP(host) === 4 && host.startsWith('127.'));
 const publicAddress = (ip) => {
     if (isIP(ip) === 4) return !blocked.check(ip);
@@ -54,7 +60,8 @@ function createNetGuard({ fetchImpl, lookupImpl = lookup, allowLoopbackForTest =
             const host = hostname(url);
             if (!isIP(host)) {
                 const answers = await lookupImpl(host, { all: true });
-                if (!answers.length || answers.some(({ address }) => !publicAddress(address))) throw unsafe();
+                if (!answers.length || answers.some(({ address }) =>
+                    !publicAddress(address) && !isFakeIpProxyAddress(address))) throw unsafe();
             }
             stop.throwIfAborted();
             fetchImpl ||= defaultFetch();

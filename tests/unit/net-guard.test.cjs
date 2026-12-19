@@ -25,6 +25,35 @@ test('HTTPS policy rejects local names, private IPv4/IPv6, mapped addresses, met
     assert.throws(() => local.validate('http://example.org'));
 });
 
+test('RFC 2544 is allowed only in DNS answers for validated domains', async () => {
+    const literal = 'https://198.18.0.1/';
+    const site = 'https://wallpaper.example.org/';
+    assert.throws(() => validateUrl(literal), /UNSAFE_URL/);
+    let addresses = ['198.18.0.222'];
+    const guard = createNetGuard({
+        lookupImpl: async () => addresses.map((address) => ({ address })),
+        fetchImpl: async (url) => {
+            assert.equal(url, site);
+            return new Response(null);
+        },
+    });
+    assert.equal((await guard.open(site)).status, 200);
+    addresses = ['198.19.255.255', '1.1.1.1'];
+    assert.equal((await guard.open(site)).status, 200);
+    for (const other of ['127.0.0.1', '169.254.169.254', '10.0.0.1', '::1', '::ffff:198.18.0.1']) {
+        addresses = ['198.18.0.222', other];
+        await assert.rejects(guard.open(site), /UNSAFE_URL/, other);
+    }
+    const redirect = createNetGuard({
+        lookupImpl: async () => [{ address: '198.18.0.222' }],
+        fetchImpl: async (url) => {
+            assert.equal(url, site);
+            return Response.redirect(literal);
+        },
+    });
+    await assert.rejects(redirect.open(site), /UNSAFE_URL/);
+});
+
 test('manual redirects recheck DNS and protocol on every hop, never send credentials, stop at three', async () => {
     let requested = 0, resolved = 0;
     const guard = createNetGuard({
