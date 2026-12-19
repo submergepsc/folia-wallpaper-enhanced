@@ -21,7 +21,7 @@ function createRemoteLibrary(api, store, localFiles, libraryMgr, guard = createN
         catch (err) {
             // Never expose a URL, local path or an excerpt of malformed JSON via RPC.
             if (/^(UNSAFE_URL|INVALID_PROJECT|INVALID_CATALOG|SIZE_LIMIT|NETWORK_ERROR|CACHE_ERROR) /.test(err.message)) throw err;
-            throw new Error('远程源操作失败，请检查项目目录、站点或缓存权限');
+            throw new Error('云端壁纸来源操作失败，请检查项目目录、站点或缓存权限');
         }
     });
     register('listProviders', () => ({ providers: registry.listProviders() }));

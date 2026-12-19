@@ -10,7 +10,7 @@ const { fetchGallery, importProject, preview, validPath } = require('../gallery-
 const DEFAULT_ID = 'r2-default';
 const defaults = { enabled: true, mediaMode: 'video-only', videoQuality: 'hd', cachePolicy: 'auto-lru' };
 const builtin = {
-    ...defaults, id: DEFAULT_ID, name: 'Cloudflare R2', importKind: 'builtin',
+    ...defaults, id: DEFAULT_ID, name: '精选云端壁纸库', importKind: 'builtin',
     siteOrigin: 'https://wallpaper.submergepsc.asia', mediaOrigin: seed.mediaOrigin,
 };
 const entriesOf = (source) => source.entries || (source.id === DEFAULT_ID ? seed.entries : []);
@@ -79,6 +79,8 @@ function createR2Provider({ dataDir, guard, media, getState }) {
             if (Array.isArray(data.sources) && data.sources.every((s) =>
                 /^(r2-default|wg-[a-f0-9]{16})$/.test(s?.id) && (s.id === DEFAULT_ID || Array.isArray(s.entries)))) {
                 sources = data.sources;
+                const saved = sources.find((source) => source.id === DEFAULT_ID);
+                if (saved?.name === 'Cloudflare R2') saved.name = builtin.name;
             }
             if (Number.isSafeInteger(data.limitBytes) && data.limitBytes > 0) media.cache.restoreLimit(data.limitBytes);
         } catch { /* First run or damaged snapshot: retain the packaged catalog. */ }
@@ -125,7 +127,7 @@ function createR2Provider({ dataDir, guard, media, getState }) {
     });
 
     return {
-        id: 'r2-gallery', label: 'Cloudflare R2 · Wallpaper Gallery', origin: 'remote',
+        id: 'r2-gallery', label: '云端壁纸', origin: 'remote',
         capabilities: ['sync', 'importProject', 'probeUrl', 'addUrlSource', 'updateSource', 'removeSource'],
         get revision() { return revision; },
         ready, listSources: async () => { await ready; return sources.map(describe); },
@@ -176,7 +178,7 @@ function createR2Provider({ dataDir, guard, media, getState }) {
         addUrlSource: (input) => add(input, false),
         sync: (sourceId) => mutate(async (next) => {
             const old = find(sourceId);
-            if (!old) throw new Error('找不到远程源');
+            if (!old) throw new Error('找不到云端壁纸来源');
             const index = next.indexOf(old);
             try {
                 const data = old.projectDir ? await importProject(old.projectDir)
@@ -192,7 +194,7 @@ function createR2Provider({ dataDir, guard, media, getState }) {
         }),
         updateSource: ({ sourceId, patch }) => mutate((next) => {
             const old = find(sourceId);
-            if (!old) throw new Error('找不到远程源');
+            if (!old) throw new Error('找不到云端壁纸来源');
             const source = { ...old, ...options(patch) };
             next[next.indexOf(old)] = source;
             return { source: describe(source) };

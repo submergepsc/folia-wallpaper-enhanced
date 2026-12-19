@@ -412,7 +412,7 @@ void main(){
         })));
         wrap.appendChild(importRow);
         const current = controller.getRuntimeState();
-        const remoteCard = makeSectionCard('远程 R2', (current.counts.remote || 0) + ' 项');
+        const remoteCard = makeSectionCard('云端壁纸', (current.counts.remote || 0) + ' 项');
         const remoteActions = el('div', 'display:flex;gap:6px;flex-wrap:wrap;');
         controls.actions(remoteActions, current);
         remoteCard.body.appendChild(remoteActions);
@@ -547,7 +547,7 @@ void main(){
             select.addEventListener('change', () => { onChange(select.value); updateFilter(); });
             filterRow.appendChild(select);
         };
-        addFilter('素材来源', [['all', '全部来源'], ['we', 'Wallpaper Engine'], ['local', '本地文件'], ['remote', '远程 R2'], ['shader', 'GLSL 着色器']], sourceFilter, (value) => { sourceFilter = value; });
+        addFilter('素材来源', [['all', '全部来源'], ['we', 'Wallpaper Engine'], ['local', '本地文件'], ['remote', '云端壁纸'], ['shader', 'GLSL 着色器']], sourceFilter, (value) => { sourceFilter = value; });
         addFilter('素材类型', [['all', '全部类型'], ['image', '图片与动图'], ['video', '视频'], ['we-scene', 'WE 场景'], ['we-web', 'WE 网页'], ['shader', 'GLSL 着色器']], kindFilter, (value) => { kindFilter = value; });
         addFilter('素材状态', [['all', '全部状态'], ['ready', '可用'], ['missing', '已失效']], statusFilter, (value) => { statusFilter = value; });
         const favoriteToggle = btn('仅看收藏', () => {
@@ -619,7 +619,7 @@ void main(){
         smName.value = draftSmartName;
         smName.addEventListener('input', () => { draftSmartName = smName.value; });
         const smOrigin = el('select', 'padding:5px 6px;border-radius:6px;border:1px solid color-mix(in srgb,currentColor 20%,transparent);background:color-mix(in srgb,currentColor 6%,transparent);color:inherit;font-size:12px;');
-        for (const [v, t] of [['all', '任意来源'], ['we', '仅 WE'], ['local', '仅本地'], ['remote', '远程 R2'], ['shader', '仅 Shader']]) {
+        for (const [v, t] of [['all', '任意来源'], ['we', '仅 WE'], ['local', '仅本地'], ['remote', '仅云端壁纸'], ['shader', '仅 Shader']]) {
             const o = document.createElement('option'); o.value = v; o.textContent = t;
             if (v === draftSmartOrigin) o.selected = true;
             smOrigin.appendChild(o);
@@ -649,7 +649,7 @@ void main(){
         }, '智能合集已创建'), 'primary'));
         wrap.appendChild(smRow);
 
-        const ORIGIN_LABEL = { all: '全部来源', we: '仅 WE', local: '仅本地', remote: '远程 R2', shader: '仅 Shader' };
+        const ORIGIN_LABEL = { all: '全部来源', we: '仅 WE', local: '仅本地', remote: '仅云端壁纸', shader: '仅 Shader' };
         const formatSmartRules = (rules = {}) => {
             const parts = [ORIGIN_LABEL[rules.origin] || '全部来源'];
             if (Number(rules.minRating) > 0) parts.push(`≥${rules.minRating}星`);
@@ -988,9 +988,9 @@ void main(){
             diagBox.appendChild(el('div', '', `活跃隔离帧: Scene=${diagCache.activeSceneFrames}, Web=${diagCache.activeWebFrames}`));
             diagBox.appendChild(el('div', '', `壁纸数: WE=${diagCache.weCount}, 本地=${diagCache.localCount}`));
             diagBox.appendChild(el('div', '', `数据: 合集=${diagCache.collections}, 绑定=${diagCache.bindings}, 预设=${diagCache.presets}, WE属性=${diagCache.wePropertyOverrides}`));
-            diagBox.appendChild(el('div', '', `远程源 ${diagCache.remoteSourceCount} · R2 ${diagCache.remoteCount} 项 · 同步错误 ${diagCache.remoteSyncErrors}`));
+            diagBox.appendChild(el('div', '', `云端来源 ${diagCache.remoteSourceCount} · 云端壁纸 ${diagCache.remoteCount} 项 · 同步错误 ${diagCache.remoteSyncErrors}`));
             diagBox.appendChild(el('div', '', 'Provider · ' + (diagCache.remoteProviders || []).map((p) => p.id).join(', ')));
-            diagBox.appendChild(el('div', '', `远程缓存 ${(diagCache.remoteCacheBytes / 1048576).toFixed(1)} MiB（含缩略图）`));
+            diagBox.appendChild(el('div', '', `云端壁纸缓存 ${(diagCache.remoteCacheBytes / 1048576).toFixed(1)} MiB（含缩略图）`));
             diagBox.appendChild(el('div', '', `存储位置: ${diagCache.stateFile}`));
         }
         wrap.appendChild(diagBox);
@@ -1018,7 +1018,7 @@ void main(){
                 await controller.remote('setCacheLimit', { limitBytes: Number(limit) * 1024 ** 3 });
                 diagCache = await controller.getDiagnostics();
             })));
-        cacheRow.appendChild(btn('清理远程缓存', () => runAction(async () => {
+        cacheRow.appendChild(btn('清理云端壁纸缓存', () => runAction(async () => {
             const result = await controller.remote('clearCache');
             diagCache = await controller.getDiagnostics();
             statusMessage = `已清理 ${result.removedFiles} 个文件，保留播放中的壁纸`;

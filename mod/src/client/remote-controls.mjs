@@ -22,19 +22,19 @@ export function createRemoteControls({ el, btn, controller, runAction, report, r
     const remote = controller.remote;
     const sync = (sourceId) => runAction(async () => {
         const { results } = await remote('syncSource', { sourceId });
-        if (!results.length) return report('没有启用的远程源');
+        if (!results.length) return report('没有启用的云端壁纸来源');
         const failed = results.filter((it) => !it.ok).length;
-        report(failed ? `${failed} 个来源同步失败，已保留上次目录` : `已同步 ${results.length} 个 R2 来源`);
+        report(failed ? `${failed} 个来源同步失败，已保留上次目录` : `已同步 ${results.length} 个云端壁纸来源`);
     });
 
     function actions(row, snap) {
         const enabled = snap.state.includeRemote !== false;
-        row.appendChild(btn(enabled ? 'R2库: 开' : 'R2库: 关', () => runAction(async () => {
+        row.appendChild(btn(enabled ? '云端库: 开' : '云端库: 关', () => runAction(async () => {
             await remote('setIncludeRemote', { enabled: !enabled });
-            report(enabled ? '已关闭 R2 库' : '已开启 R2 库');
+            report(enabled ? '已关闭 云端壁纸库' : '已开启 云端壁纸库');
         }), enabled ? 'default' : 'primary'));
-        row.appendChild(btn('同步 R2', () => sync()));
-        row.appendChild(btn(importing ? '收起导入' : '导入 R2 画廊', () => {
+        row.appendChild(btn('同步云端', () => sync()));
+        row.appendChild(btn(importing ? '收起导入' : '导入云端画廊', () => {
             importing = !importing;
             preview = null;
             render();
@@ -77,7 +77,7 @@ export function createRemoteControls({ el, btn, controller, runAction, report, r
 
     function sources(body, info) {
         for (const provider of info.providers) {
-            body.appendChild(el('div', 'opacity:0.75;', provider.label + ' · ' + provider.id));
+            body.appendChild(el('div', 'opacity:0.75;', provider.label));
         }
         for (const source of info.sources) {
             const sourceId = source.id;
@@ -103,11 +103,11 @@ export function createRemoteControls({ el, btn, controller, runAction, report, r
             body.appendChild(group);
         }
         if (!info.sources.some((s) => s.id === 'r2-default')) {
-            body.appendChild(btn('恢复内置 R2 源', () => runAction(() => remote('restoreDefault'))));
+            body.appendChild(btn('恢复精选云端壁纸库', () => runAction(() => remote('restoreDefault'))));
         }
     }
     return { actions, importForm, sources };
 }
 
 export const kindLabel = (item, labels) => item.origin === 'remote'
-    ? (item.kind === 'video' ? 'R2 视频' : 'R2 图片') : labels[item.kind] || item.kind;
+    ? (item.kind === 'video' ? '云端动态' : '云端图片') : labels[item.kind] || item.kind;

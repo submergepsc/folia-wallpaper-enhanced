@@ -308,7 +308,7 @@ test('gallery and library expose R2 controls and hover only the preview, includi
         previewUrl: 'cover', fileUrl: 'original', hoverPreviewUrl: 'tiny', status: 'ready' };
     const snap = {
         items: [item], counts: { remote: 1 }, state: { favorites: [], collections: [], blacklist: [], bindings: [] },
-        remote: { sources: [{ id: 'r2-default', name: 'R2', mediaMode: 'video-only', enabled: true }], providers: [{ id: 'r2-gallery', label: 'Gallery' }] },
+        remote: { sources: [{ id: 'r2-default', name: '精选云端壁纸库', mediaMode: 'video-only', enabled: true }], providers: [{ id: 'r2-gallery', label: '云端壁纸' }] },
     };
     assert.deepEqual(filterWallpapers([item, { origin: 'local' }], { source: 'remote' }), [item]);
     const calls = [];
@@ -320,10 +320,11 @@ test('gallery and library expose R2 controls and hover only the preview, includi
     const stop = mountGalleryView(gallery, controller, { storage: { get: async () => 6 } });
     t.after(stop);
     const label = (root, value) => findElement(root, (el) => el.textContent === value);
-    assert.ok(label(gallery, '同步 R2'));
-    assert.ok(label(gallery, '导入 R2 画廊'));
-    assert.ok(label(gallery, '远程 R2'));
-    await label(gallery, 'R2库: 开').listeners.get('click')();
+    assert.ok(label(gallery, '云端动态'));
+    assert.ok(label(gallery, '同步云端'));
+    assert.ok(label(gallery, '导入云端画廊'));
+    assert.ok(label(gallery, '云端壁纸'));
+    await label(gallery, '云端库: 开').listeners.get('click')();
     assert.deepEqual(calls[0], ['setIncludeRemote', { enabled: false }]);
     const thumb = findElement(gallery, (node) => node.listeners.has('mouseenter'));
     thumb.listeners.get('mouseenter')();
@@ -332,11 +333,11 @@ test('gallery and library expose R2 controls and hover only the preview, includi
     thumb.listeners.get('mouseleave')();
     snap.counts.remote++;
     redraw();
-    assert.ok(findElement(gallery, (node) => node.textContent?.includes('R2 2')));
+    assert.ok(findElement(gallery, (node) => node.textContent?.includes('云端 2')));
     const stopPanel = mountSettingsPanel(panel, { settings: { get: () => ({}) } }, controller);
     t.after(stopPanel);
     label(panel, '壁纸库').listeners.get('click')();
-    assert.ok(label(panel, 'Gallery · r2-gallery'));
+    assert.ok(label(panel, '云端壁纸'));
     assert.ok(label(panel, '轻量预览'));
     assert.ok(label(panel, '删除来源'));
 });

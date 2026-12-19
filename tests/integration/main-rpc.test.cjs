@@ -119,6 +119,8 @@ test('v0.8 main RPC loads the offline 247-video source, toggles, hides, imports 
     assert.equal(first.counts.remote, 247);
     assert.deepEqual(first.remote.providers.map((p) => p.id), ['r2-gallery']);
     const [source] = first.remote.sources;
+    assert.equal(source.name, '精选云端壁纸库');
+    assert.equal(first.remote.providers[0].label, '云端壁纸');
     const sourceId = source.id;
     assert.equal(sourceId, 'r2-default');
     assert.equal(source.mediaMode, 'video-only');

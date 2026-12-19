@@ -32,7 +32,7 @@ const btn = (label, onClick, variant = 'default') => {
 };
 
 const INPUT_STYLE = 'padding:4px 9px;border-radius:6px;border:1px solid color-mix(in srgb,currentColor 20%,transparent);background:color-mix(in srgb,currentColor 6%,transparent);color:inherit;font-size:12px;';
-const SELECT_STYLE = 'padding:4px 7px;border-radius:6px;border:1px solid color-mix(in srgb,currentColor 20%,transparent);background:color-mix(in srgb,currentColor 6%,transparent);color:inherit;font-size:12px;';
+const SELECT_STYLE = 'box-sizing:border-box;min-width:0;max-width:100%;padding:4px 7px;border-radius:6px;border:1px solid color-mix(in srgb,currentColor 20%,transparent);background:color-mix(in srgb,currentColor 6%,transparent);color:inherit;font-size:12px;';
 const ROW_CHOICES = [4, 6, 8, 10];
 const ROWS_STORAGE_KEY = 'fwe-gallery-rows';
 
@@ -75,7 +75,7 @@ export const mountGalleryView = (container, controller, { storage, log }) => {
     `;
     container.appendChild(styleEl);
 
-    const root = el('div', 'display:flex;flex-direction:column;height:100%;box-sizing:border-box;overflow:hidden;color:inherit;font-size:12px;');
+    const root = el('div', 'display:flex;flex-direction:column;height:100%;width:100%;min-width:0;box-sizing:border-box;overflow:hidden;color:inherit;font-size:12px;');
     root.className = 'fwe-gallery';
     container.appendChild(root);
 
@@ -140,14 +140,14 @@ export const mountGalleryView = (container, controller, { storage, log }) => {
         root.innerHTML = '';
 
         // Fixed compact top bar
-        const topSticky = el('div', 'flex-shrink:0;display:flex;flex-direction:column;gap:6px;padding:8px 18px 8px;border-bottom:1px solid color-mix(in srgb,currentColor 10%,transparent);');
+        const topSticky = el('div', 'flex-shrink:0;display:flex;flex-direction:column;gap:6px;box-sizing:border-box;width:100%;min-width:0;padding:8px 32px 8px 18px;border-bottom:1px solid color-mix(in srgb,currentColor 10%,transparent);');
 
         // Row 1: inline title + stats + compact action buttons
         const header = el('div', 'display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;');
         const titleBox = el('div', 'display:flex;align-items:baseline;flex-wrap:wrap;gap:8px;');
         titleBox.appendChild(el('span', 'font-size:15px;font-weight:700;', '壁纸画廊'));
         const dedupeHint = snap.counts.deduped > 0 ? ` · 去重 ${snap.counts.deduped}` : '';
-        titleBox.appendChild(el('span', 'font-size:11px;opacity:0.68;', `共 ${snap.items.length} 项（WE ${snap.counts.we || 0} · 本地 ${snap.counts.local || 0} · R2 ${snap.counts.remote || 0} · 着色器 ${snap.counts.shader || 0}${dedupeHint}）`));
+        titleBox.appendChild(el('span', 'font-size:11px;opacity:0.68;', `共 ${snap.items.length} 项（WE ${snap.counts.we || 0} · 本地 ${snap.counts.local || 0} · 云端 ${snap.counts.remote || 0} · 着色器 ${snap.counts.shader || 0}${dedupeHint}）`));
         header.appendChild(titleBox);
 
         const formatImportSummary = (prefix, r) => {
@@ -241,7 +241,7 @@ export const mountGalleryView = (container, controller, { storage, log }) => {
         }
 
         filterBar.appendChild(mkSelect(colOptions, collectionFilter, (v) => { collectionFilter = v; selectedIds.clear(); }));
-        filterBar.appendChild(mkSelect([['all', '全部来源'], ['we', 'Wallpaper Engine'], ['local', '本地文件'], ['remote', '远程 R2'], ['shader', 'GLSL 着色器']], sourceFilter, (v) => { sourceFilter = v; }));
+        filterBar.appendChild(mkSelect([['all', '全部来源'], ['we', 'Wallpaper Engine'], ['local', '本地文件'], ['remote', '云端壁纸'], ['shader', 'GLSL 着色器']], sourceFilter, (v) => { sourceFilter = v; }));
         filterBar.appendChild(mkSelect([['all', '全部类型'], ['image', '图片/动图'], ['video', '视频'], ['we-scene', 'WE 场景'], ['we-web', 'WE 网页'], ['shader', 'GLSL 着色器']], kindFilter, (v) => { kindFilter = v; }));
         filterBar.appendChild(mkSelect([['0', '全部星级'], ['3', '★3 以上'], ['4', '★4 以上'], ['5', '仅 ★5']], String(minRating), (v) => { minRating = Number(v) || 0; }));
         filterBar.appendChild(btn(onlyFavorites ? '★ 仅收藏' : '☆ 全部', () => { onlyFavorites = !onlyFavorites; currentPage = 0; render(); }, onlyFavorites ? 'primary' : 'default'));
@@ -429,7 +429,7 @@ export const mountGalleryView = (container, controller, { storage, log }) => {
                     selectedIds.clear();
                     const parts = [];
                     if (r.removedLocal > 0) parts.push(`移除本地引用 ${r.removedLocal} 项`);
-                    if (r.hiddenWe > 0) parts.push(`隐藏 WE/R2/内置壁纸 ${r.hiddenWe} 项`);
+                    if (r.hiddenWe > 0) parts.push(`隐藏 WE/云端/内置壁纸 ${r.hiddenWe} 项`);
                     if (r.deletedShaders > 0) parts.push(`删除自定义着色器 ${r.deletedShaders} 项`);
                     statusMessage = parts.length
                         ? `${parts.join('，')}（保留本地及云端原文件）`
@@ -455,7 +455,7 @@ export const mountGalleryView = (container, controller, { storage, log }) => {
                 pagerBar.style.display = 'none';
                 const emptyBox = el('div', 'grid-column:1/-1;padding:32px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:10px;');
                 emptyBox.appendChild(el('div', 'opacity:0.65;', hiddenCount > 0
-                    ? `当前筛选条件下没有匹配的壁纸（另有 ${hiddenCount} 项 WE/R2/内置壁纸被隐藏）`
+                    ? `当前筛选条件下没有匹配的壁纸（另有 ${hiddenCount} 项 WE/云端/内置壁纸被隐藏）`
                     : '当前筛选条件下没有匹配的壁纸'));
                 if (hiddenCount > 0) {
                     emptyBox.appendChild(btn(`恢复全部隐藏壁纸 (${hiddenCount})`, () => runAction(async () => {
