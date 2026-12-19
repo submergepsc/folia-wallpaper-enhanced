@@ -1,6 +1,6 @@
 'use strict';
 
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 const MAX_LOCAL_FILES = 4096;
 const MAX_HISTORY = 200;
 const VALID_KINDS = new Set(['image', 'animated-image', 'video', 'we-scene', 'we-web', 'we-video', 'shader']);
@@ -22,6 +22,7 @@ const defaultState = () => ({
     schemaVersion: SCHEMA_VERSION,
     revision: 1,
     includeWe: true,
+    includeRemote: true,
     favorites: [],
     blacklist: [],
     hiddenIds: [],
@@ -62,7 +63,7 @@ const sanitizeSmartCollection = (entry) => {
     const name = normalizeString(entry.name, 80);
     if (!id || !name) return null;
     const rules = isObject(entry.rules) ? entry.rules : {};
-    const origin = ['all', 'we', 'local', 'shader'].includes(rules.origin) ? rules.origin : 'all';
+    const origin = ['all', 'we', 'local', 'remote', 'shader'].includes(rules.origin) ? rules.origin : 'all';
     const kinds = (Array.isArray(rules.kinds) ? rules.kinds : [])
         .filter((k) => VALID_KINDS.has(k));
     const tags = [...new Set((Array.isArray(rules.tags) ? rules.tags : [])
@@ -92,8 +93,9 @@ const sanitizeWallpaperMeta = (entry) => {
     const degrees = typeof rawHue === 'number' || (typeof rawHue === 'string' && rawHue.trim())
         ? Number(rawHue) : NaN;
     const hue = Number.isFinite(degrees) ? ((degrees % 360) + 360) % 360 : null;
-    if (rating === 0 && !customTags.length && hue === null) return null;
-    return { rating, customTags, hue };
+    const title = normalizeString(entry.title, 120);
+    if (rating === 0 && !customTags.length && hue === null && !title) return null;
+    return { rating, customTags, hue, ...(title ? { title } : {}) };
 };
 
 const sanitizeBinding = (entry) => {
@@ -225,6 +227,7 @@ const sanitizeState = (raw) => {
     if (!isObject(raw)) return base;
     base.revision = Math.max(1, Math.round(clampNumber(raw.revision, 1, 1, Number.MAX_SAFE_INTEGER)));
     base.includeWe = raw.includeWe !== false;
+    base.includeRemote = raw.includeRemote !== false;
     base.favorites = [...new Set((Array.isArray(raw.favorites) ? raw.favorites : []).map((v) => normalizeString(v, 128)).filter(Boolean))];
     base.blacklist = [...new Set((Array.isArray(raw.blacklist) ? raw.blacklist : []).map((v) => normalizeString(v, 128)).filter(Boolean))];
     base.hiddenIds = [...new Set((Array.isArray(raw.hiddenIds) ? raw.hiddenIds : []).map((v) => normalizeString(v, 128)).filter(Boolean))];
@@ -283,7 +286,8 @@ const buildExportPayload = (state) => {
     const clean = sanitizeState(state);
     return {
         format: 'folia-wallpaper-enhanced-config',
-        schemaVersion: SCHEMA_VERSION,
+        // Portable v3 excludes machine-local sources and library toggles.
+        schemaVersion: 3,
         exportedAt: new Date().toISOString(),
         favorites: clean.favorites,
         blacklist: clean.blacklist,

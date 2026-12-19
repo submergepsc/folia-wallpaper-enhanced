@@ -358,7 +358,7 @@ export const createRendererHost = ({ container, rpc, staticMode = false, onStatu
         };
     };
 
-    const waitForLayer = (layer, signal) => {
+    const waitForLayer = (layer, signal, timeout) => {
         stage.appendChild(layer.el);
         return new Promise((resolve, reject) => {
             const finish = (callback) => (value) => {
@@ -368,7 +368,7 @@ export const createRendererHost = ({ container, rpc, staticMode = false, onStatu
             };
             const fail = finish(reject);
             const onAbort = () => fail(signal.reason);
-            const timer = setTimeout(() => fail(new Error('Wallpaper load timeout')), 10_000);
+            const timer = setTimeout(() => fail(new Error('Wallpaper load timeout')), timeout);
             signal.addEventListener('abort', onAbort, { once: true });
             if (signal.aborted) onAbort();
             layer.ready.then(finish(resolve), fail);
@@ -406,6 +406,7 @@ export const createRendererHost = ({ container, rpc, staticMode = false, onStatu
         let fallbackUsed = false;
         let fallbackError = null;
         const poster = wallpaper.previewUrl || wallpaper.artUrl;
+        const timeout = wallpaper.origin === 'remote' ? 15_000 : 10_000;
         try {
             try {
                 if (previewOnly) {
@@ -426,14 +427,14 @@ export const createRendererHost = ({ container, rpc, staticMode = false, onStatu
                     if (!imgUrl) throw new Error('Missing image URL');
                     candidate = createImageLayer(imgUrl, { fit, focusX, focusY });
                 }
-                await waitForLayer(candidate, abort.signal);
+                await waitForLayer(candidate, abort.signal, timeout);
             } catch (error) {
                 if (abort.signal.aborted || previewOnly || !poster || wallpaper.fileUrl === poster) throw error;
                 candidate?.dispose();
                 fallbackUsed = true;
                 fallbackError = String(error?.message || error);
                 candidate = createImageLayer(poster, { fit, focusX, focusY });
-                await waitForLayer(candidate, abort.signal);
+                await waitForLayer(candidate, abort.signal, timeout);
             }
 
             if (myGen !== generation || abort.signal.aborted) {

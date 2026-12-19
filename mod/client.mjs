@@ -102,7 +102,7 @@ export default function activate(folium) {
 
     let snapshot = {
         items: [],
-        counts: { total: 0, we: 0, local: 0 },
+        counts: { total: 0, we: 0, local: 0, remote: 0 },
         desktopId: null,
         state: { favorites: [], blacklist: [], collections: [], bindings: [], perWallpaper: {}, presets: [], weProperties: {} },
     };
@@ -179,6 +179,7 @@ export default function activate(folium) {
                 ...(rawSnap.counts || {}),
                 we: baseItems.filter((it) => it.origin === 'we').length,
                 local: baseItems.filter((it) => it.origin === 'local').length,
+                remote: baseItems.filter((it) => it.origin === 'remote').length,
                 shader: shaderItems.length,
                 total: items.length,
             },
@@ -240,8 +241,10 @@ export default function activate(folium) {
         currentSong = readPlayback().song || null;
         const activeSettings = activeMount()?.getSettings() || {};
         const fixedId = activeSettings.mode === 'fixed' ? activeSettings.fixedWallpaperId : null;
+        // Never start an unsolicited remote download on the first automatic draw.
+        const coldStart = !currentWallpaper && !turn && !explicitId && !fixedId && !activeSettings.activeCollectionId;
         const decision = scheduler.select({
-            items: snapshot.items,
+            items: coldStart ? snapshot.items.filter((it) => it.origin !== 'remote') : snapshot.items,
             collections: snapshot.state.collections,
             smartCollections: snapshot.state.smartCollections || [],
             favorites: snapshot.state.favorites || [],
@@ -332,6 +335,13 @@ export default function activate(folium) {
             if (res?.relinked) await refreshLibrary({ changed: true });
             return res;
         },
+        async remote(action, payload = {}) {
+            const result = await folium.rpc.call('remote.' + action, payload);
+            if (['setIncludeRemote', 'syncSource', 'updateSource', 'removeSource', 'restoreDefault', 'addUrlSource', 'importProject'].includes(action)) {
+                await refreshLibrary({ changed: true });
+            }
+            return result;
+        },
         async setIncludeWe(enabled) {
             const res = await folium.rpc.call('state.setIncludeWe', { enabled: enabled !== false });
             if (res?.state) snapshot.state = res.state;
@@ -398,7 +408,8 @@ export default function activate(folium) {
             let deletedShaders = 0;
             // Always pass all selected IDs to local.removeBatch so any hidden duplicate
             // local entries merged under selected WE items are also removed from local-files.json.
-            const localRes = await folium.rpc.call('local.removeBatch', { ids: clean });
+            const localTargets = clean.filter((id) => byId.get(id)?.origin !== 'remote');
+            const localRes = localTargets.length && await folium.rpc.call('local.removeBatch', { ids: localTargets });
             removedLocal = Number(localRes?.removed) || 0;
             if (localIds.length) {
                 const unbl = await folium.rpc.call('state.removeBlacklistBatch', { ids: localIds });
@@ -534,8 +545,8 @@ export default function activate(folium) {
             }
             return res;
         },
-        async exportConfig() {
-            return folium.rpc.call('config.export', {});
+        async exportConfig(options = {}) {
+            return folium.rpc.call('config.export', options);
         },
         async saveSmartCollection(payload) {
             const res = await folium.rpc.call('state.saveSmartCollection', payload);
@@ -573,11 +584,11 @@ export default function activate(folium) {
             }
             return res;
         },
-        async importConfig(payload, replace = false) {
-            const res = await folium.rpc.call('config.import', { payload, replace });
+        async importConfig(payload, replace = false, sourceId) {
+            const res = await folium.rpc.call('config.import', { payload, replace, sourceId });
             if (res?.state) {
                 snapshot = mergeShadersIntoSnapshot({ ...snapshot, state: res.state });
-                if (replace) await refreshLibrary({ changed: true });
+                if (replace || payload.format === 'wallpaper-gallery-config') await refreshLibrary({ changed: true });
                 pickAndApply({ advanceTurn: false, recordHistory: false });
             }
             return res;
@@ -648,7 +659,7 @@ export default function activate(folium) {
                 const mode = settings.themeSource || 'off';
                 const art = mode === 'cover' ? ctx.getCoverUrl()
                     : presentedWallpaper?.previewUrl || presentedWallpaper?.artUrl;
-                themeFollower.update(mode, art);
+                themeFollower.update(mode, art, mode === 'cover' ? null : presentedWallpaper?.visual);
             };
 
             const syncAdaptiveDim = (settings) => {
@@ -664,15 +675,17 @@ export default function activate(folium) {
             const applyCurrent = (epoch, forceRemount = false) => {
                 const settings = ctx.getSettings();
                 const wp = currentWallpaper || (ctx.staticMode
-                    ? snapshot.items.find((item) => item.status !== 'missing' && item.previewUrl) : null);
-                const override = wp ? snapshot.state.perWallpaper?.[wp.id] || null : null;
+                    ? snapshot.items.find((item) => item.origin !== 'remote' && item.status !== 'missing' && item.previewUrl) : null);
+                const override = wp ? snapshot.state.perWallpaper?.[wp.id] || wp.remoteTuning || null : null;
                 const weProps = wp ? snapshot.state.weProperties?.[wp.id] || null : null;
                 const nextPoster = wp?.previewUrl || wp?.artUrl || (wp?.kind === 'image' ? wp.fileUrl : null) || null;
-                if (posterUrl !== nextPoster) {
+                if (posterUrl !== nextPoster || (wp?.visual && posterProfile?.luminance !== wp.visual.luma)) {
                     posterUrl = nextPoster;
                     posterProfile = null;
                     const sample = ++posterRequest;
-                    if (posterUrl) {
+                    if (Number.isFinite(wp?.visual?.luma)) {
+                        posterProfile = { luminance: wp.visual.luma, hue: wp.visual.hue };
+                    } else if (posterUrl) {
                         void samplePosterProfile(posterUrl).then((profile) => {
                             if (sample !== posterRequest || !profile) return;
                             posterProfile = profile;
@@ -695,6 +708,10 @@ export default function activate(folium) {
                 const paused = ctx.isPaused() && settings.syncPause !== false;
                 void host.mountWallpaper(wp, { settings, override, weProps, paused }).then(({ mounted, video }) => {
                     if (request !== renderRequest || ctx.staticMode) return;
+                    if (activeMount() === mountHandle && (mounted || !wp)
+                        && (wp?.origin === 'remote' || presentedWallpaper?.origin === 'remote')) {
+                        void folium.rpc.call('remote.setPlaying', { id: wp?.origin === 'remote' ? wp.id : null }).catch(() => {});
+                    }
                     if (wp) rotation.attach({ id: wp.id, kind: wp.kind, video: mounted ? video : null, epoch });
                     if (wp && mounted) {
                         presentedWallpaper = wp;
@@ -838,6 +855,9 @@ export default function activate(folium) {
                 rotation.dispose();
                 host.dispose();
                 if (wasPrimary) {
+                    if (presentedWallpaper?.origin === 'remote' && !activeMount()) {
+                        void folium.rpc.call('remote.setPlaying', { id: null }).catch(() => {});
+                    }
                     themeFollower.detach();
                     if (!stopped) activeMount()?.sync();
                 }

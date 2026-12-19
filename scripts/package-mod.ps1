@@ -32,7 +32,7 @@ $entryPaths = @(
     'vendor/webwallgl.global.min.js'
 )
 foreach ($file in Get-ChildItem -LiteralPath (Join-Path $modRoot 'src') -Recurse -File) {
-    if ($file.Extension -in '.cjs', '.mjs') {
+    if ($file.Extension -in '.cjs', '.mjs', '.json') {
         $entryPaths += $file.FullName.Substring($modRoot.Length + 1).Replace('\', '/')
     }
 }

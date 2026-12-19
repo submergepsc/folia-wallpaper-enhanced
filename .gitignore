@@ -3,3 +3,5 @@ node_modules/
 Thumbs.db
 *.log
 dist/
+/folia-wallpaper-enhanced-sources.md
+/docs/r2-gallery-source-development.md

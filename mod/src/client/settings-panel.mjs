@@ -1,4 +1,5 @@
 import { filterWallpapers, songMatchKeys, evaluateSmartCollection } from '../shared/schema.mjs';
+import { createRemoteControls, kindLabel, choice } from './remote-controls.mjs';
 import { createVideoThumbLoader } from './video-thumb.mjs';
 
 const REASON_LABEL = {
@@ -135,6 +136,11 @@ void main(){
         }
     };
 
+    const controls = createRemoteControls({
+        el, btn, controller, runAction, report: (text) => { statusMessage = text; }, render: () => render(),
+    });
+    let configSourceId = 'r2-default';
+
     const ensureWeProps = (wp) => {
         if (!wp || wp.origin !== 'we') {
             wePropsCache = { id: null, properties: [], overrides: {} };
@@ -186,7 +192,7 @@ void main(){
         const meta = el('div', 'display:flex;flex-direction:column;gap:4px;min-width:0;flex:1;');
         meta.appendChild(el('div', 'font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;', wp ? wp.title : '未选中壁纸'));
         meta.appendChild(el('div', 'opacity:0.75;', wp
-            ? `${KIND_LABEL[wp.kind] || wp.kind} · 命中原因：${REASON_LABEL[snap.reason] || snap.reason}`
+            ? `${kindLabel(wp, KIND_LABEL)} · 命中原因：${REASON_LABEL[snap.reason] || snap.reason}`
             : '请先在「壁纸库」扫描 Wallpaper Engine 或导入本地图片/视频'));
         if (song?.title) {
             meta.appendChild(el('div', 'opacity:0.65;', `当前播放：${song.title}${song.artist ? ` - ${song.artist}` : ''}`));
@@ -391,7 +397,7 @@ void main(){
         const hiddenCount = Array.isArray(controller.getRuntimeState().state.hiddenIds) ? controller.getRuntimeState().state.hiddenIds.length : 0;
         importRow.appendChild(btn(includeWe ? 'WE 库：已开启' : 'WE 库：已关闭', () => runAction(async () => {
             await controller.setIncludeWe(!includeWe);
-            setStatus(!includeWe ? '已开启 Wallpaper Engine 壁纸库' : '已关闭 Wallpaper Engine 壁纸库（仅使用本地与着色器）');
+            setStatus(!includeWe ? '已开启 Wallpaper Engine 壁纸库' : '已关闭 Wallpaper Engine 壁纸库');
         }), includeWe ? 'default' : 'primary'));
         if (hiddenCount > 0) {
             importRow.appendChild(btn(`恢复隐藏 (${hiddenCount})`, () => runAction(async () => {
@@ -405,6 +411,13 @@ void main(){
             setStatus(r?.removedMissing > 0 ? `已清理 ${r.removedMissing} 条失效本地引用` : '没有失效的本地引用');
         })));
         wrap.appendChild(importRow);
+        const current = controller.getRuntimeState();
+        const remoteCard = makeSectionCard('远程 R2', (current.counts.remote || 0) + ' 项');
+        const remoteActions = el('div', 'display:flex;gap:6px;flex-wrap:wrap;');
+        controls.actions(remoteActions, current);
+        remoteCard.body.appendChild(remoteActions);
+        if (current.remote) controls.sources(remoteCard.body, current.remote);
+        wrap.appendChild(remoteCard.card);
 
         const watched = controller.getRuntimeState().state.watchedFolders || [];
         if (watched.length > 0) {
@@ -476,9 +489,9 @@ void main(){
                     image.src = item.previewUrl;
                     thumb.appendChild(image);
                 } else {
-                    const placeholder = el('span', 'opacity:0.7;', missing ? '文件已失效' : (KIND_LABEL[item.kind] || item.kind));
+                    const placeholder = el('span', 'opacity:0.7;', missing ? '文件已失效' : (kindLabel(item, KIND_LABEL)));
                     thumb.appendChild(placeholder);
-                    if (!missing && (item.kind === 'video' || item.kind === 'we-video') && item.fileUrl) {
+                    if (!missing && item.origin !== 'remote' && (item.kind === 'video' || item.kind === 'we-video') && item.fileUrl) {
                         libThumbLoader.attach(thumb, item.fileUrl, placeholder);
                     }
                 }
@@ -534,7 +547,7 @@ void main(){
             select.addEventListener('change', () => { onChange(select.value); updateFilter(); });
             filterRow.appendChild(select);
         };
-        addFilter('素材来源', [['all', '全部来源'], ['we', 'Wallpaper Engine'], ['local', '本地文件'], ['shader', 'GLSL 着色器']], sourceFilter, (value) => { sourceFilter = value; });
+        addFilter('素材来源', [['all', '全部来源'], ['we', 'Wallpaper Engine'], ['local', '本地文件'], ['remote', '远程 R2'], ['shader', 'GLSL 着色器']], sourceFilter, (value) => { sourceFilter = value; });
         addFilter('素材类型', [['all', '全部类型'], ['image', '图片与动图'], ['video', '视频'], ['we-scene', 'WE 场景'], ['we-web', 'WE 网页'], ['shader', 'GLSL 着色器']], kindFilter, (value) => { kindFilter = value; });
         addFilter('素材状态', [['all', '全部状态'], ['ready', '可用'], ['missing', '已失效']], statusFilter, (value) => { statusFilter = value; });
         const favoriteToggle = btn('仅看收藏', () => {
@@ -606,7 +619,7 @@ void main(){
         smName.value = draftSmartName;
         smName.addEventListener('input', () => { draftSmartName = smName.value; });
         const smOrigin = el('select', 'padding:5px 6px;border-radius:6px;border:1px solid color-mix(in srgb,currentColor 20%,transparent);background:color-mix(in srgb,currentColor 6%,transparent);color:inherit;font-size:12px;');
-        for (const [v, t] of [['all', '任意来源'], ['we', '仅 WE'], ['local', '仅本地'], ['shader', '仅 Shader']]) {
+        for (const [v, t] of [['all', '任意来源'], ['we', '仅 WE'], ['local', '仅本地'], ['remote', '远程 R2'], ['shader', '仅 Shader']]) {
             const o = document.createElement('option'); o.value = v; o.textContent = t;
             if (v === draftSmartOrigin) o.selected = true;
             smOrigin.appendChild(o);
@@ -636,7 +649,7 @@ void main(){
         }, '智能合集已创建'), 'primary'));
         wrap.appendChild(smRow);
 
-        const ORIGIN_LABEL = { all: '全部来源', we: '仅 WE', local: '仅本地', shader: '仅 Shader' };
+        const ORIGIN_LABEL = { all: '全部来源', we: '仅 WE', local: '仅本地', remote: '远程 R2', shader: '仅 Shader' };
         const formatSmartRules = (rules = {}) => {
             const parts = [ORIGIN_LABEL[rules.origin] || '全部来源'];
             if (Number(rules.minRating) > 0) parts.push(`≥${rules.minRating}星`);
@@ -975,6 +988,9 @@ void main(){
             diagBox.appendChild(el('div', '', `活跃隔离帧: Scene=${diagCache.activeSceneFrames}, Web=${diagCache.activeWebFrames}`));
             diagBox.appendChild(el('div', '', `壁纸数: WE=${diagCache.weCount}, 本地=${diagCache.localCount}`));
             diagBox.appendChild(el('div', '', `数据: 合集=${diagCache.collections}, 绑定=${diagCache.bindings}, 预设=${diagCache.presets}, WE属性=${diagCache.wePropertyOverrides}`));
+            diagBox.appendChild(el('div', '', `远程源 ${diagCache.remoteSourceCount} · R2 ${diagCache.remoteCount} 项 · 同步错误 ${diagCache.remoteSyncErrors}`));
+            diagBox.appendChild(el('div', '', 'Provider · ' + (diagCache.remoteProviders || []).map((p) => p.id).join(', ')));
+            diagBox.appendChild(el('div', '', `远程缓存 ${(diagCache.remoteCacheBytes / 1048576).toFixed(1)} MiB（含缩略图）`));
             diagBox.appendChild(el('div', '', `存储位置: ${diagCache.stateFile}`));
         }
         wrap.appendChild(diagBox);
@@ -985,7 +1001,29 @@ void main(){
             const payload = await controller.exportConfig();
             exportBuffer = JSON.stringify(payload, null, 2);
         }, '已生成脱敏配置 JSON（不含本地路径）'), 'primary'));
+        const sources = snap.remote?.sources || [];
+        if (sources.length) {
+            if (!sources.some((s) => s.id === configSourceId)) configSourceId = sources[0].id;
+            cfgRow.appendChild(choice(el, '画廊配置对应来源', sources.map((s) => [s.id, s.name]), configSourceId, (id) => { configSourceId = id; }));
+        }
+        cfgRow.appendChild(btn('导出画廊 v1', () => runAction(async () => {
+            const payload = await controller.exportConfig({ format: 'wallpaper-gallery-config', sourceId: configSourceId });
+            exportBuffer = JSON.stringify(payload, null, 2);
+        }, '已生成画廊配置 JSON')));
         wrap.appendChild(cfgRow);
+        const cacheRow = el('div', 'display:flex;gap:6px;flex-wrap:wrap;align-items:center;');
+        cacheRow.appendChild(el('span', '', '媒体缓存上限'));
+        cacheRow.appendChild(choice(el, '媒体缓存上限', [0.5, 1, 2, 4, 8].map((n) => [String(n), n + ' GiB']),
+            String((diagCache?.remoteCacheLimitBytes || 2 * 1024 ** 3) / 1024 ** 3), (limit) => runAction(async () => {
+                await controller.remote('setCacheLimit', { limitBytes: Number(limit) * 1024 ** 3 });
+                diagCache = await controller.getDiagnostics();
+            })));
+        cacheRow.appendChild(btn('清理远程缓存', () => runAction(async () => {
+            const result = await controller.remote('clearCache');
+            diagCache = await controller.getDiagnostics();
+            statusMessage = `已清理 ${result.removedFiles} 个文件，保留播放中的壁纸`;
+        })));
+        wrap.appendChild(cacheRow);
 
         const area = el('textarea', 'width:100%;min-height:110px;padding:6px;border-radius:6px;border:1px solid color-mix(in srgb,currentColor 20%,transparent);background:color-mix(in srgb,currentColor 6%,transparent);color:inherit;font-family:monospace;font-size:11px;');
         area.placeholder = '点击“导出配置 JSON”生成备份，或粘贴导出内容后点击下方导入';
@@ -997,8 +1035,9 @@ void main(){
         const impRow = el('div', 'display:flex;gap:6px;');
         impRow.appendChild(btn('合并导入 JSON', () => runAction(async () => {
             const parsed = JSON.parse(exportBuffer);
-            await controller.importConfig(parsed, false);
-        }, '配置已合并导入')));
+            const result = await controller.importConfig(parsed, false, configSourceId);
+            statusMessage = result.warning || '配置已合并导入';
+        })));
         wrap.appendChild(impRow);
 
         // Custom GLSL Shader editor

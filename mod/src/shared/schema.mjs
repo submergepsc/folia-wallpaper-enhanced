@@ -1,4 +1,4 @@
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 export const normalizePart = (value) => (typeof value === 'string' ? value.trim() : '');
 
@@ -48,6 +48,7 @@ export const filterWallpapers = (items, {
         if (source !== 'all') {
             if (source === 'we' && item.origin !== 'we') return false;
             if (source === 'local' && item.origin !== 'local') return false;
+            if (source === 'remote' && item.origin !== 'remote') return false;
             if (source === 'shader' && item.origin !== 'shader') return false;
         }
         if (kind !== 'all') {

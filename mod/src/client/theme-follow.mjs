@@ -142,7 +142,8 @@ export function createThemeFollower(folium, {
         apply();
     }) : null;
 
-    const update = (requestedMode, url) => {
+    const update = (requestedMode, url, visual) => {
+        if (!url && visual?.palette?.length) url = visual.palette.join(',');
         if (requestedMode !== mode) {
             detach();
             suspended = false;
@@ -161,7 +162,7 @@ export function createThemeFollower(folium, {
         colors = null;
         report('loading');
         const load = async () => {
-            let palette = cache.get(url);
+            let palette = visual?.palette?.length ? visual.palette : cache.get(url);
             if (!palette) {
                 palette = await readPalette(url, next.signal);
                 if (next.signal.aborted) return;

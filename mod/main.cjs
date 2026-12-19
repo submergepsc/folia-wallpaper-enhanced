@@ -1,5 +1,6 @@
 'use strict';
 
+const { createRemoteLibrary } = require('./src/main/remote-library.cjs');
 const { createStateStore } = require('./src/main/storage.cjs');
 const { createLibraryManager } = require('./src/main/library.cjs');
 const { createLocalFiles } = require('./src/main/local-files.cjs');
@@ -30,6 +31,7 @@ module.exports = function activate(api) {
     const store = createStateStore(api);
     const libraryMgr = createLibraryManager(store);
     const localFiles = createLocalFiles(api);
+    const remote = createRemoteLibrary(api, store, localFiles, libraryMgr);
     const folderWatcher = createFolderWatcher({
         localFiles,
         onImported: async (info) => {
@@ -82,6 +84,22 @@ module.exports = function activate(api) {
         return scanPromise;
     };
 
+    // A slow Steam library must not hold up the packaged catalog. The client
+    // already listens for library.updated and will merge the completed scan.
+    const initialWe = async (refresh) => {
+        if (refresh || weLibrary || !api.rpc.send) return refreshWe(refresh);
+        const scan = refreshWe();
+        let timer;
+        const deadline = new Promise((resolve) => { timer = setTimeout(() => resolve(null), 900); });
+        const result = await Promise.race([scan, deadline]);
+        clearTimeout(timer);
+        if (result) return result;
+        void scan.then(() => {
+            if (!disposed) api.rpc.send('library.updated', { source: 'we' });
+        }).catch(() => {});
+        return { items: [], currentId: null };
+    };
+
     const refreshCustom = async () => {
         const revision = ++localRevision;
         const items = await localFiles.items();
@@ -92,7 +110,7 @@ module.exports = function activate(api) {
     const ensureServer = async () => {
         if (disposed) return null;
         if (base) return base;
-        openingServer ??= startServer(() => weLibrary, () => customList)
+        openingServer ??= startServer(() => weLibrary, () => customList, remote.handleMediaRequest)
             .then(async (started) => {
                 if (disposed) {
                     await closeServer(started.server);
@@ -160,10 +178,11 @@ module.exports = function activate(api) {
     const buildSnapshot = async ({ refresh = false } = {}) => {
         const state = await libraryMgr.getState();
         const includeWe = state.includeWe !== false;
-        const [currentBase, we, custom] = await Promise.all([
+        const [currentBase, we, custom, remoteInfo] = await Promise.all([
             ensureServer(),
-            includeWe ? refreshWe(refresh) : Promise.resolve({ items: [], currentId: null }),
+            includeWe ? initialWe(refresh) : Promise.resolve({ items: [], currentId: null }),
             refreshCustom(),
+            remote.info(),
         ]);
         const hiddenSet = new Set(state.hiddenIds || []);
         const weRaw = includeWe ? (we?.items || []).filter((it) => !hiddenSet.has(it.id)) : [];
@@ -174,15 +193,19 @@ module.exports = function activate(api) {
         const { items, removedCount, duplicateLocalByWinner } = await dedupeLibraryCandidates(candidates, state);
         lastDedupedLocalByWinner = duplicateLocalByWinner || new Map();
         dedupeReady = true;
+        const remoteItems = await remote.listItems({ base: currentBase, state });
+        items.push(...remoteItems);
         const weCount = items.filter((item) => item.origin === 'we').length;
         const localCount = items.filter((item) => item.origin === 'local').length;
         return {
             base: currentBase,
+            remote: remoteInfo,
             items,
             counts: {
                 total: items.length,
                 we: weCount,
                 local: localCount,
+                remote: remoteItems.length,
                 missing: items.filter((item) => item.status === 'missing').length,
                 deduped: removedCount,
             },
@@ -338,9 +361,6 @@ module.exports = function activate(api) {
         };
     });
 
-    api.rpc.handle('config.export', async () => libraryMgr.exportConfig());
-    api.rpc.handle('config.import', async (options = {}) => libraryMgr.importConfig(options?.payload, { replace: options?.replace === true }));
-
     api.rpc.handle('frame.scene', async (options = {}) => {
         const id = typeof options?.id === 'string' ? options.id : '';
         const we = await refreshWe(false);
@@ -411,6 +431,7 @@ module.exports = function activate(api) {
     api.rpc.handle('diagnostics.get', async () => {
         const state = await libraryMgr.getState();
         return {
+            ...await remote.diagnostics(state),
             version: api.manifest?.version || 'unknown',
             serverRunning: Boolean(server && base),
             activeSceneFrames: sceneServers.size,
@@ -440,9 +461,9 @@ module.exports = function activate(api) {
         base = null;
         sceneServers.clear();
         webServers.clear();
-        await Promise.allSettled([...all.map((srv) => closeServer(srv)), openingServer]);
+        await Promise.allSettled([...all.map((srv) => closeServer(srv)), openingServer, remote.dispose()]);
     };
 
-    api.onDispose(() => { void cleanup(); });
+    api.onDispose(cleanup);
     return cleanup;
 };

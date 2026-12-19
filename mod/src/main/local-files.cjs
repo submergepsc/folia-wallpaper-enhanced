@@ -515,7 +515,7 @@ const createLocalFiles = (api, { filesPath = null } = {}) => {
 
     const clearAll = () => updateRows(() => ({ next: [] }));
 
-    return { items, remember, pick, pickReplacement, relink, remove, removeBatch, pruneMissing, clearAll };
+    return { items, remember, pick, chooseFiles, pickReplacement, relink, remove, removeBatch, pruneMissing, clearAll };
 };
 
 module.exports = {

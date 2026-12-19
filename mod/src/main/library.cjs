@@ -91,7 +91,8 @@ const createLibraryManager = (store) => {
     const hideWallpapersBatch = async (wallpaperIds) => {
         const clean = [...new Set((Array.isArray(wallpaperIds) ? wallpaperIds : []).map((v) => normalizeString(v, 128)).filter(Boolean))];
         if (!clean.length) return { hidden: 0, state: await getState() };
-        const dropSet = new Set(clean);
+        // Hiding a remote item is reversible, including its collection membership and tuning.
+        const dropSet = new Set(clean.filter((id) => !id.startsWith('r2:')));
         const { state, result } = await store.update((draft) => {
             const hiddenSet = new Set(draft.hiddenIds || []);
             let hidden = 0;
@@ -107,7 +108,7 @@ const createLibraryManager = (store) => {
             for (const col of draft.collections || []) {
                 col.wallpaperIds = (col.wallpaperIds || []).filter((id) => !dropSet.has(id));
             }
-            for (const id of clean) {
+            for (const id of dropSet) {
                 if (draft.wallpaperMeta) delete draft.wallpaperMeta[id];
                 if (draft.perWallpaper) delete draft.perWallpaper[id];
             }

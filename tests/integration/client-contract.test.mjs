@@ -20,6 +20,11 @@ class Element {
         this.children.length = 0;
     }
 
+    replaceChildren(...items) {
+        this.children = [];
+        for (const child of items) this.appendChild(child);
+    }
+
     appendChild(child) {
         this.children.push(child);
         child.parent = this;
@@ -284,4 +289,78 @@ test('a Scene runtime error releases its frame and shows the poster', async (t) 
     assert.equal(host.getLastStatus().state, 'fallback');
     assert.ok(findElement(container, (node) => node.tag === 'img' && node.src === 'poster-fixture'));
     assert.deepEqual(released, ['fixture']);
+});
+
+test('gallery and library expose R2 controls and hover only the preview, including when source counts change', async (t) => {
+    const { mountGalleryView } = await import('../../mod/src/client/gallery-view.mjs');
+    const { mountSettingsPanel } = await import('../../mod/src/client/settings-panel.mjs');
+    const { filterWallpapers } = await import('../../mod/src/shared/schema.mjs');
+    const doc = globalThis.document;
+    globalThis.document = { createElement(tag) {
+        const el = new Element(tag);
+        el.play = async () => {};
+        el.pause = el.load = el.removeAttribute = () => {};
+        return el;
+    } };
+    t.after(() => { globalThis.document = doc; });
+    const gallery = new Element(), panel = new Element();
+    const item = { id: 'r2:x:42', kind: 'video', title: 'Sky', origin: 'remote',
+        previewUrl: 'cover', fileUrl: 'original', hoverPreviewUrl: 'tiny', status: 'ready' };
+    const snap = {
+        items: [item], counts: { remote: 1 }, state: { favorites: [], collections: [], blacklist: [], bindings: [] },
+        remote: { sources: [{ id: 'r2-default', name: 'R2', mediaMode: 'video-only', enabled: true }], providers: [{ id: 'r2-gallery', label: 'Gallery' }] },
+    };
+    assert.deepEqual(filterWallpapers([item, { origin: 'local' }], { source: 'remote' }), [item]);
+    const calls = [];
+    let redraw;
+    const controller = {
+        getRuntimeState: () => snap, subscribe: (fn) => { redraw = fn; return () => {}; },
+        remote: async (action, options) => { calls.push([action, options]); return { results: [] }; },
+    };
+    const stop = mountGalleryView(gallery, controller, { storage: { get: async () => 6 } });
+    t.after(stop);
+    const label = (root, value) => findElement(root, (el) => el.textContent === value);
+    assert.ok(label(gallery, '同步 R2'));
+    assert.ok(label(gallery, '导入 R2 画廊'));
+    assert.ok(label(gallery, '远程 R2'));
+    await label(gallery, 'R2库: 开').listeners.get('click')();
+    assert.deepEqual(calls[0], ['setIncludeRemote', { enabled: false }]);
+    const thumb = findElement(gallery, (node) => node.listeners.has('mouseenter'));
+    thumb.listeners.get('mouseenter')();
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    assert.equal(findElement(thumb, (node) => node.tag === 'video').src, 'tiny');
+    thumb.listeners.get('mouseleave')();
+    snap.counts.remote++;
+    redraw();
+    assert.ok(findElement(gallery, (node) => node.textContent?.includes('R2 2')));
+    const stopPanel = mountSettingsPanel(panel, { settings: { get: () => ({}) } }, controller);
+    t.after(stopPanel);
+    label(panel, '壁纸库').listeners.get('click')();
+    assert.ok(label(panel, 'Gallery · r2-gallery'));
+    assert.ok(label(panel, '轻量预览'));
+    assert.ok(label(panel, '删除来源'));
+});
+
+test('remote decode failure keeps the poster as fallback', async (t) => {
+    const doc = globalThis.document, raf = globalThis.requestAnimationFrame;
+    globalThis.document = { createElement: (tag) => new Element(tag) };
+    globalThis.requestAnimationFrame = (fn) => fn();
+    t.after(() => { globalThis.document = doc; globalThis.requestAnimationFrame = raf; });
+    const container = new Element();
+    const host = createRendererHost({ container, rpc: {} });
+    t.after(() => host.dispose());
+    const pending = host.mountWallpaper({ origin: 'remote', id: 'remote', kind: 'video', fileUrl: 'video', previewUrl: 'poster' });
+    findElement(container, (el) => el.tag === 'video').listeners.get('error')();
+    assert.equal((await pending).mounted, true);
+    assert.equal(host.getLastStatus().state, 'fallback');
+    assert.ok(findElement(container, (el) => el.src === 'poster'));
+});
+
+test('market client files avoid browser persistence APIs', async () => {
+    const fs = await import('node:fs/promises');
+    const dir = new URL('../../mod/src/client/', import.meta.url);
+    const files = (await fs.readdir(dir, { recursive: true })).filter((name) => name.endsWith('.mjs'));
+    for (const file of [...files.map((name) => new URL(name, dir)), new URL('../../mod/client.mjs', import.meta.url)]) {
+        assert.doesNotMatch(await fs.readFile(file, 'utf8'), /localStorage|indexedDB/i, file.href);
+    }
 });

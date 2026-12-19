@@ -102,3 +102,19 @@ test('stale samples cannot replace a newer theme and host preference is respecte
     assert.deepEqual(host.writes, [['#224466']]);
     assert.equal(host.override.modId, 'other-mod');
 });
+
+test('R2 precomputed palette and hue bypass sampling and drive color matching', async () => {
+    const { createWallpaperScheduler } = await import('../../mod/src/shared/scheduler.mjs');
+    const host = makeHost();
+    const visual = { palette: ['#abcd12', '#aaaaff'], hue: 200 };
+    const follower = createThemeFollower(host.folium, { readPalette: async () => assert.fail('unexpected sampling'), clock: host.clock });
+    follower.update('wallpaper', 'cover', visual);
+    await nextTask();
+    assert.deepEqual(host.writes, [visual.palette]);
+    follower.dispose();
+    const match = createWallpaperScheduler().select({
+        strategy: 'color-match', targetHue: 201,
+        items: [{ id: 'other', hue: 100 }, { id: 'remote', visual }],
+    });
+    assert.equal(match.wallpaperId, 'remote');
+});

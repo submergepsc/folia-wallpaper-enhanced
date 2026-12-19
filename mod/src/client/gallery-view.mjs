@@ -1,4 +1,5 @@
 import { filterWallpapers, evaluateSmartCollection } from '../shared/schema.mjs';
+import { createRemoteControls, kindLabel } from './remote-controls.mjs';
 import { createVideoThumbLoader } from './video-thumb.mjs';
 
 const KIND_LABEL = {
@@ -106,6 +107,12 @@ export const mountGalleryView = (container, controller, { storage, log }) => {
         }
     };
 
+    const controls = createRemoteControls({
+        el, btn, controller, runAction, report: (text) => { statusMessage = text; }, render: () => render(),
+    });
+    const buildSig = (s) => [s.items.length, s.counts?.we, s.counts?.local, s.counts?.remote, s.counts?.deduped,
+        s.remote?.revision, s.state.revision, s.state.blacklist?.length, s.currentWallpaper?.id].join('|');
+
     const buildBoundWallpaperSet = (bindings = []) => {
         const set = new Set();
         for (const b of bindings) {
@@ -140,7 +147,7 @@ export const mountGalleryView = (container, controller, { storage, log }) => {
         const titleBox = el('div', 'display:flex;align-items:baseline;flex-wrap:wrap;gap:8px;');
         titleBox.appendChild(el('span', 'font-size:15px;font-weight:700;', '壁纸画廊'));
         const dedupeHint = snap.counts.deduped > 0 ? ` · 去重 ${snap.counts.deduped}` : '';
-        titleBox.appendChild(el('span', 'font-size:11px;opacity:0.68;', `共 ${snap.items.length} 项（WE ${snap.counts.we || 0} · 本地 ${snap.counts.local || 0} · 着色器 ${snap.counts.shader || 0}${dedupeHint}）`));
+        titleBox.appendChild(el('span', 'font-size:11px;opacity:0.68;', `共 ${snap.items.length} 项（WE ${snap.counts.we || 0} · 本地 ${snap.counts.local || 0} · R2 ${snap.counts.remote || 0} · 着色器 ${snap.counts.shader || 0}${dedupeHint}）`));
         header.appendChild(titleBox);
 
         const formatImportSummary = (prefix, r) => {
@@ -168,8 +175,9 @@ export const mountGalleryView = (container, controller, { storage, log }) => {
         const includeWe = snap.state.includeWe !== false;
         topActions.appendChild(btn(includeWe ? 'WE库: 开' : 'WE库: 关', () => runAction(async () => {
             await controller.setIncludeWe(!includeWe);
-            statusMessage = !includeWe ? '已开启 Wallpaper Engine 壁纸库' : '已关闭 Wallpaper Engine 壁纸库（仅使用本地与着色器）';
+            statusMessage = !includeWe ? '已开启 Wallpaper Engine 壁纸库' : '已关闭 Wallpaper Engine 壁纸库';
         }), includeWe ? 'default' : 'primary'));
+        controls.actions(topActions, snap);
         if (hiddenCount > 0) {
             topActions.appendChild(btn(`恢复隐藏 (${hiddenCount})`, () => runAction(async () => {
                 const r = await controller.clearHiddenWallpapers();
@@ -232,7 +240,7 @@ export const mountGalleryView = (container, controller, { storage, log }) => {
         }
 
         filterBar.appendChild(mkSelect(colOptions, collectionFilter, (v) => { collectionFilter = v; selectedIds.clear(); }));
-        filterBar.appendChild(mkSelect([['all', '全部来源'], ['we', 'Wallpaper Engine'], ['local', '本地文件'], ['shader', 'GLSL 着色器']], sourceFilter, (v) => { sourceFilter = v; }));
+        filterBar.appendChild(mkSelect([['all', '全部来源'], ['we', 'Wallpaper Engine'], ['local', '本地文件'], ['remote', '远程 R2'], ['shader', 'GLSL 着色器']], sourceFilter, (v) => { sourceFilter = v; }));
         filterBar.appendChild(mkSelect([['all', '全部类型'], ['image', '图片/动图'], ['video', '视频'], ['we-scene', 'WE 场景'], ['we-web', 'WE 网页'], ['shader', 'GLSL 着色器']], kindFilter, (v) => { kindFilter = v; }));
         filterBar.appendChild(mkSelect([['0', '全部星级'], ['3', '★3 以上'], ['4', '★4 以上'], ['5', '仅 ★5']], String(minRating), (v) => { minRating = Number(v) || 0; }));
         filterBar.appendChild(btn(onlyFavorites ? '★ 仅收藏' : '☆ 全部', () => { onlyFavorites = !onlyFavorites; currentPage = 0; render(); }, onlyFavorites ? 'primary' : 'default'));
@@ -420,10 +428,10 @@ export const mountGalleryView = (container, controller, { storage, log }) => {
                     selectedIds.clear();
                     const parts = [];
                     if (r.removedLocal > 0) parts.push(`移除本地引用 ${r.removedLocal} 项`);
-                    if (r.hiddenWe > 0) parts.push(`移除 WE/内置壁纸 ${r.hiddenWe} 项`);
+                    if (r.hiddenWe > 0) parts.push(`隐藏 WE/R2/内置壁纸 ${r.hiddenWe} 项`);
                     if (r.deletedShaders > 0) parts.push(`删除自定义着色器 ${r.deletedShaders} 项`);
                     statusMessage = parts.length
-                        ? `已从 Folia 彻底移除：${parts.join('，')}（已同步清除黑名单，不删硬盘原文件）`
+                        ? `${parts.join('，')}（保留本地及云端原文件）`
                         : '所选壁纸已处理';
                 }), 'danger'));
             }
@@ -446,7 +454,7 @@ export const mountGalleryView = (container, controller, { storage, log }) => {
                 pagerBar.style.display = 'none';
                 const emptyBox = el('div', 'grid-column:1/-1;padding:32px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:10px;');
                 emptyBox.appendChild(el('div', 'opacity:0.65;', hiddenCount > 0
-                    ? `当前筛选条件下没有匹配的壁纸（另有 ${hiddenCount} 项 WE/内置壁纸被隐藏）`
+                    ? `当前筛选条件下没有匹配的壁纸（另有 ${hiddenCount} 项 WE/R2/内置壁纸被隐藏）`
                     : '当前筛选条件下没有匹配的壁纸'));
                 if (hiddenCount > 0) {
                     emptyBox.appendChild(btn(`恢复全部隐藏壁纸 (${hiddenCount})`, () => runAction(async () => {
@@ -489,15 +497,15 @@ export const mountGalleryView = (container, controller, { storage, log }) => {
                     img.src = item.previewUrl;
                     thumb.appendChild(img);
                 } else {
-                    const placeholder = el('span', 'opacity:0.65;font-size:12px;font-weight:500;', KIND_LABEL[item.kind] || item.kind);
+                    const placeholder = el('span', 'opacity:0.65;font-size:12px;font-weight:500;', kindLabel(item, KIND_LABEL));
                     thumb.appendChild(placeholder);
-                    if (isVideo && item.fileUrl) {
+                    if (isVideo && item.origin !== 'remote' && item.fileUrl) {
                         thumbLoader.attach(thumb, item.fileUrl, placeholder);
                     }
                 }
 
                 // Top-left kind badge
-                thumb.appendChild(el('span', 'position:absolute;top:6px;left:6px;z-index:2;padding:2px 6px;border-radius:5px;background:rgba(15,23,42,0.72);color:#fff;font-size:10px;font-weight:500;', KIND_LABEL[item.kind] || item.kind));
+                thumb.appendChild(el('span', 'position:absolute;top:6px;left:6px;z-index:2;padding:2px 6px;border-radius:5px;background:rgba(15,23,42,0.72);color:#fff;font-size:10px;font-weight:500;', kindLabel(item, KIND_LABEL)));
 
                 // Top-right badges (rating / bound / selected)
                 const rightBadges = el('div', 'position:absolute;top:6px;right:6px;z-index:2;display:flex;gap:4px;align-items:center;');
@@ -514,8 +522,8 @@ export const mountGalleryView = (container, controller, { storage, log }) => {
                 }
                 thumb.appendChild(rightBadges);
 
-                // Hover muted video preview for local / WE video items
-                if (isVideo && item.fileUrl) {
+                // Never start the original R2 video just to preview a card.
+                if (isVideo && (item.origin === 'remote' ? item.hoverPreviewUrl : item.fileUrl)) {
                     let hoverTimer = null;
                     let previewVideo = null;
                     const stopPreview = () => {
@@ -537,7 +545,7 @@ export const mountGalleryView = (container, controller, { storage, log }) => {
                             hoverTimer = null;
                             if (disposed) return;
                             const v = document.createElement('video');
-                            v.src = item.fileUrl;
+                            v.src = item.hoverPreviewUrl || item.fileUrl;
                             v.muted = true;
                             v.defaultMuted = true;
                             v.volume = 0;
@@ -663,7 +671,6 @@ export const mountGalleryView = (container, controller, { storage, log }) => {
             }
         };
 
-        const buildSig = (s) => `${s.items.length}|${s.counts?.we || 0}|${s.counts?.local || 0}|${s.counts?.deduped || 0}|${s.state.revision || 0}|${(s.state.blacklist || []).length}|${s.currentWallpaper?.id || ''}`;
         lastRenderSig = buildSig(snap);
         drawGrid();
 
@@ -692,7 +699,7 @@ export const mountGalleryView = (container, controller, { storage, log }) => {
     const unsub = controller.subscribe(() => {
         if (disposed) return;
         const snap = controller.getRuntimeState();
-        const sig = `${snap.items.length}|${snap.counts?.we || 0}|${snap.counts?.local || 0}|${snap.counts?.deduped || 0}|${snap.state.revision || 0}|${(snap.state.blacklist || []).length}|${snap.currentWallpaper?.id || ''}`;
+        const sig = buildSig(snap);
         if (sig !== lastRenderSig) render();
     });
     render();

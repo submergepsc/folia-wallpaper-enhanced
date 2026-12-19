@@ -576,16 +576,12 @@ const injectShim = (html, prefix) => {
     return tag + html;
 };
 
-/*
- * CORS：以前一律回 `*`，于是本机任何网页都能跨站读这个服务。
- * 现在只对 Origin: null（Folia 的 file:// 渲染进程）放行 —— 那正是需要读像素做取样的
- * 场景；正常网站和网页壁纸都带自己的 origin，拿不到。
- */
-const corsHeaders = (request) => (
-    request.headers.origin === 'null'
-        ? { 'Access-Control-Allow-Origin': 'null', Vary: 'Origin' }
-        : {}
-);
+// Only Folia's file renderer and local HTTP renderers may read cross-origin pixels.
+const corsHeaders = (request) => {
+    const origin = request.headers.origin;
+    const allowed = origin === 'null' || /^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d{1,5})?$/.test(origin);
+    return allowed ? { 'Access-Control-Allow-Origin': origin, Vary: 'Origin' } : { Vary: 'Origin' };
+};
 
 const parseByteRange = (header, size) => {
     const match = /^bytes=(\d*)-(\d*)$/.exec(header ?? '');
@@ -613,7 +609,7 @@ const serveFile = async (request, response, filePath, { allowRange = true } = {}
     const headers = {
         'Content-Type': MIME[path.extname(filePath).toLowerCase()] ?? 'application/octet-stream',
         'Accept-Ranges': 'bytes',
-        // canvas 取样（算歌词可读性）需要 CORS；只对 file:// 页面放行
+        // canvas 取样（算歌词可读性）需要 CORS
         ...corsHeaders(request),
         'Cache-Control': 'private, max-age=300',
     };
@@ -1033,11 +1029,12 @@ const startSceneServer = (item) => new Promise((resolve, reject) => {
  * 启动 HTTP 服务。端口由系统分配（0），只监听 127.0.0.1，外部不可达。
  * 路由：
  *   GET /health                  存活探测
+ *   GET /r/<源>/<角色>/<壁纸 ID>  远程目录内的封面、预览和媒体
  *   GET /i/<id>/r/<相对路径>      壁纸目录内的文件（含视频，支持 Range）
  *   GET /i/<id>/art              scene.pkg 里抽出来的原图（没有则 404）
  * 任何路径都会被限制在登记过的壁纸目录内。
  */
-const startServer = (getLibrary, getCustomFiles = () => []) => new Promise((resolve, reject) => {
+const startServer = (getLibrary, getCustomFiles = () => [], handleRemote = null) => new Promise((resolve, reject) => {
     /*
      * 随机路径前缀。没有它，本机任何网页都能扫端口读壁纸列表和文件；
      * 有了它，只有拿到 base 的渲染端（也就是模组自己）知道地址。
@@ -1059,6 +1056,20 @@ const startServer = (getLibrary, getCustomFiles = () => []) => new Promise((reso
                 return;
             }
             url.pathname = url.pathname.slice(tokenPrefix.length) || '/';
+            if (handleRemote && url.pathname.startsWith('/r/')) {
+                const match = /^\/r\/([\w-]{1,40})\/(thumb|preview|media\/(video|preview-video|image))\/([\w-]{1,80})$/.exec(url.pathname);
+                if (!match || (url.search && !/^\?v=\d+$/.test(url.search))) return response.writeHead(404).end();
+                for (const [k, v] of Object.entries(corsHeaders(request))) response.setHeader(k, v);
+                try {
+                    await handleRemote(request, response, {
+                        sourceId: match[1], role: match[3] ? 'media' : match[2], variant: match[3], wpId: match[4],
+                    });
+                } catch {
+                    if (response.headersSent) response.destroy();
+                    else response.writeHead(502).end();
+                }
+                return;
+            }
             if (url.pathname === '/health') {
                 const library = getLibrary();
                 response.writeHead(200, {

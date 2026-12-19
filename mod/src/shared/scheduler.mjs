@@ -71,7 +71,7 @@ const circularHueDist = (h1, h2) => {
         if (strategy === 'color-match' && Number.isFinite(targetHue)) {
             const scored = pool
                 .map((it) => {
-                    const hue = wallpaperMeta[it.id]?.hue ?? it.hue;
+                    const hue = wallpaperMeta[it.id]?.hue ?? it.visual?.hue ?? it.hue;
                     return Number.isFinite(hue) ? { item: it, dist: circularHueDist(hue, targetHue) } : null;
                 })
                 .filter(Boolean)
